@@ -15,7 +15,7 @@
  * that pass when the line is edited.
  */
 
-import { gainLoss } from "./elevation.js";
+import { climbCurve, climbBetween } from "./elevation.js";
 
 export const MI = 1609.344;
 /** "Within the snap distance" for checks that have no zoom (listing place
@@ -130,6 +130,13 @@ export function sliceM(ix, m0, m1) {
   return out;
 }
 
+/**
+ * Round a metre offset DOWN to 0.1 m. Offsets are stored rounded, and rounding
+ * up could put one past its leg's end, where an edit then fails to match it
+ * to its leg. The epsilon keeps values already on a 0.1 grid unchanged.
+ */
+export const floorM = (v) => Math.floor(v * 10 + 1e-6) / 10;
+
 /** Global metre of an attach, or null when its leg doesn't exist. */
 export function resolveAttach(ix, attach) {
   if (!attach || !Number.isInteger(attach.leg)) return null;
@@ -143,7 +150,7 @@ export function resolveAttach(ix, attach) {
 export function locateM(ix, m) {
   let leg = ix.legs.find((l) => m < l.endM - 1e-6) || ix.legs.at(-1);
   if (m < leg.startM) leg = ix.legs[0];
-  return { leg: leg.k, offset_m: Math.round(Math.max(0, Math.min(leg.len, m - leg.startM)) * 10) / 10 };
+  return { leg: leg.k, offset_m: floorM(Math.max(0, Math.min(leg.len, m - leg.startM))) };
 }
 
 // ---------------------------------------------------------------------------
@@ -524,11 +531,12 @@ export function refreshHikedStats(route, { reset = false } = {}) {
   const ivs = transport ? hikedIntervals(route) : [[0, ix.total]];
   rp.main_route_distance_mi = ivs.reduce((a, [x, y]) => a + (y - x), 0) / MI;
   if (Array.isArray(prof) && prof.length >= 2) {
+    const curve = climbCurve(rp);
+    rp._climb_ft = curve; // keep the whole-line curve: the stored totals below are hiked-only
     let gain = 0, loss = 0;
     for (const [x, y] of ivs) {
-      const sl = sliceProfile(prof, ix.total, x, y);
-      if (!sl) continue;
-      const g = gainLoss(sl); gain += g.gain; loss += g.loss;
+      const c = climbBetween(rp, ix.total, x, y, curve);
+      if (c) { gain += c.gain; loss += c.loss; }
     }
     rp.elevation_gain_ft = gain; rp.elevation_loss_ft = loss;
   }
@@ -626,6 +634,7 @@ export function displayTrip(trip, plan = buildPlan(trip)) {
   const ix = plan.ix;
   const rp = route.properties;
   const prof = rp.elevation_profile;
+  const curve = climbCurve(rp); // per-day figures come off the route's own climb curve, not the drawn slice
   const pieces = new Map();
   const features = [];
   for (const d of plan.days) {
@@ -643,14 +652,13 @@ export function displayTrip(trip, plan = buildPlan(trip)) {
     }
     if (coords.length < 2) continue;
     const ep = sliceProfile(prof, ix.total, d.fromM, d.toM);
-    // Elevation gain and loss count hiked stretches only.
+    // Elevation gain and loss count hiked stretches only, read off the route's climb curve.
     let gain = 0, loss = 0;
-    if (ep && !d.transport?.length) ({ gain, loss } = gainLoss(ep));
-    else if (ep) {
+    if (ep) {
       let from = d.fromM;
-      const spans = [...d.transport.map((t) => [t.fromM, t.toM]), [d.toM, d.toM]];
+      const spans = [...(d.transport || []).map((t) => [t.fromM, t.toM]), [d.toM, d.toM]];
       for (const [a, b] of spans) {
-        if (a - from > 0.5) { const sl = sliceProfile(prof, ix.total, from, a); if (sl) { const g = gainLoss(sl); gain += g.gain; loss += g.loss; } }
+        if (a - from > 0.5) { const c = climbBetween(rp, ix.total, from, a, curve); if (c) { gain += c.gain; loss += c.loss; } }
         from = Math.max(from, b);
       }
     }
@@ -721,10 +729,9 @@ export function convertTypedVertices(trip) {
   const routeIdx = trip.features.indexOf(route);
   const ix = lineIndex(route);
   const vt = Array.isArray(rp.vertex_types) ? rp.vertex_types : [];
-  const r1 = (v) => Math.round(v * 10) / 10;
   const attachAtVertex = (vi) => {
     const k = rp.segments.findIndex((sg) => sg.to_vertex === vi);
-    if (k >= 0) return { route_id: rp._id, leg: k, offset_m: r1(ix.legs[k].len) };
+    if (k >= 0) return { route_id: rp._id, leg: k, offset_m: floorM(ix.legs[k].len) };
     const k0 = rp.segments.findIndex((sg) => sg.from_vertex === vi);
     return k0 >= 0 ? { route_id: rp._id, leg: k0, offset_m: 0 } : null;
   };
