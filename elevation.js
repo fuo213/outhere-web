@@ -216,10 +216,10 @@ export function climbCurve(props) {
   if (!Array.isArray(prof) || prof.length < 2 || !prof.every(Number.isFinite)) return null;
   const n = prof.length;
   const G = props.elevation_gain_ft, L = props.elevation_loss_ft;
-  const hasG = Number.isFinite(G), hasL = Number.isFinite(L);
   const c = props._climb_ft;
-  if (c && c.gain?.length === n && c.loss?.length === n
-      && (!hasG || c.gain[n - 1] === G) && (!hasL || c.loss[n - 1] === L)) return c;
+  // Accepted on length alone: on a line with transport legs the stored totals
+  // are hiked-only (refreshHikedStats) while the curve covers the whole line.
+  if (c && c.gain?.length === n && c.loss?.length === n) return c;
   const own = hysteresisClimb(prof, HYSTERESIS_M * FT);
   const fit = (at, own_total, stored) => {
     const total = Number.isFinite(stored) ? stored : Math.round(own_total);
