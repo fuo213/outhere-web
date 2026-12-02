@@ -8,6 +8,7 @@
  */
 
 import { TILE_URL, MAP_CONFIG, LAYER_GROUPS, MAP_FONT, EMBED } from "./config.js";
+import { initReport, isReportPicking, reportIconSvg } from "./report-ui.js";
 import { LayerStyleManager, buildStyleControls, toggleStyleControls } from "./layer-styles.js";
 import {
   isDrawingRoute,
@@ -189,99 +190,6 @@ export function buildStyle(region) {
           "line-dasharray": [2, 1],
         },
       },
-      // Area labels (pipeline: places layer, PLACES_AND_SEARCH.md). Mirrors
-      // tile_generator.py; below the POI labels so those win collisions.
-      {
-        id: "area-labels-park",
-        type: "symbol",
-        source,
-        "source-layer": "places",
-        filter: ["==", ["get", "rank"], 1],
-        minzoom: 6,
-        layout: {
-          "text-font": MAP_FONT,
-          "text-field": ["get", "name"],
-          "text-transform": "uppercase",
-          "text-size": ["interpolate", ["linear"], ["zoom"], 6, 11, 9, 15, 12, 19],
-          "text-letter-spacing": 0.18,
-          "text-max-width": 9,
-          "symbol-sort-key": 1,
-        },
-        paint: {
-          "text-color": "#6f7f66",
-          "text-halo-color": "#f8f4f0",
-          "text-halo-width": 1.5,
-          "text-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.9, 14, 0.25],
-        },
-      },
-      {
-        id: "area-labels-district",
-        type: "symbol",
-        source,
-        "source-layer": "places",
-        filter: ["==", ["get", "rank"], 2],
-        minzoom: 8,
-        layout: {
-          "text-font": MAP_FONT,
-          "text-field": ["get", "name"],
-          "text-transform": "uppercase",
-          "text-size": ["interpolate", ["linear"], ["zoom"], 8, 10, 11, 13, 13, 16],
-          "text-letter-spacing": 0.16,
-          "text-max-width": 9,
-          "symbol-sort-key": 2,
-        },
-        paint: {
-          "text-color": "#7a8068",
-          "text-halo-color": "#f8f4f0",
-          "text-halo-width": 1.5,
-          "text-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.9, 14, 0.25],
-        },
-      },
-      {
-        id: "area-labels-area",
-        type: "symbol",
-        source,
-        "source-layer": "places",
-        filter: ["==", ["get", "rank"], 3],
-        minzoom: 7,
-        layout: {
-          "text-font": MAP_FONT,
-          "text-field": ["get", "name"],
-          "text-transform": "uppercase",
-          "text-size": ["interpolate", ["linear"], ["zoom"], 7, 9, 10, 11, 13, 13],
-          "text-letter-spacing": 0.14,
-          "text-max-width": 8,
-          "symbol-sort-key": 3,
-        },
-        paint: {
-          "text-color": "#8a7a6a",
-          "text-halo-color": "#f8f4f0",
-          "text-halo-width": 1.2,
-          "text-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0.85, 14, 0.2],
-        },
-      },
-      {
-        id: "area-labels-local",
-        type: "symbol",
-        source,
-        "source-layer": "places",
-        filter: ["==", ["get", "rank"], 4],
-        minzoom: 11,
-        layout: {
-          "text-font": MAP_FONT,
-          "text-field": ["get", "name"],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 11, 10, 14, 12],
-          "text-letter-spacing": 0.06,
-          "text-max-width": 7,
-          "symbol-sort-key": 4,
-        },
-        paint: {
-          "text-color": "#9a8a78",
-          "text-halo-color": "#f8f4f0",
-          "text-halo-width": 1.2,
-          "text-opacity": ["interpolate", ["linear"], ["zoom"], 13, 0.9, 15, 0.5],
-        },
-      },
       // POIs — colored circles by category
       {
         id: "pois",
@@ -311,6 +219,102 @@ export function buildStyle(region) {
           ],
           "circle-stroke-width": 1,
           "circle-stroke-color": "#ffffff",
+        },
+      },
+      // Area labels (pipeline: places layer, PLACES_AND_SEARCH.md). Mirrors
+      // tile_generator.py create_style_spec(). Drawn above trail lines and POI
+      // dots so nothing cuts through the text, but below the POI labels so
+      // those win collisions. Ranks 1-3 hold full strength to z14 (contours
+      // start at z11 and a faded label is unreadable over them), halo 2.
+      {
+        id: "area-labels-park",
+        type: "symbol",
+        source,
+        "source-layer": "places",
+        filter: ["==", ["get", "rank"], 1],
+        minzoom: 6,
+        layout: {
+          "text-font": MAP_FONT,
+          "text-field": ["get", "name"],
+          "text-transform": "uppercase",
+          "text-size": ["interpolate", ["linear"], ["zoom"], 6, 11, 9, 15, 12, 19],
+          "text-letter-spacing": 0.18,
+          "text-max-width": 9,
+          "symbol-sort-key": 1,
+        },
+        paint: {
+          "text-color": "#6f7f66",
+          "text-halo-color": "#f8f4f0",
+          "text-halo-width": 2,
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0.9, 15, 0.4],
+        },
+      },
+      {
+        id: "area-labels-district",
+        type: "symbol",
+        source,
+        "source-layer": "places",
+        filter: ["==", ["get", "rank"], 2],
+        minzoom: 8,
+        layout: {
+          "text-font": MAP_FONT,
+          "text-field": ["get", "name"],
+          "text-transform": "uppercase",
+          "text-size": ["interpolate", ["linear"], ["zoom"], 8, 10, 11, 13, 13, 16],
+          "text-letter-spacing": 0.16,
+          "text-max-width": 9,
+          "symbol-sort-key": 2,
+        },
+        paint: {
+          "text-color": "#7a8068",
+          "text-halo-color": "#f8f4f0",
+          "text-halo-width": 2,
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0.9, 15, 0.4],
+        },
+      },
+      {
+        id: "area-labels-area",
+        type: "symbol",
+        source,
+        "source-layer": "places",
+        filter: ["==", ["get", "rank"], 3],
+        minzoom: 7,
+        layout: {
+          "text-font": MAP_FONT,
+          "text-field": ["get", "name"],
+          "text-transform": "uppercase",
+          "text-size": ["interpolate", ["linear"], ["zoom"], 7, 9, 10, 11, 13, 13],
+          "text-letter-spacing": 0.14,
+          "text-max-width": 6,
+          "symbol-sort-key": 3,
+        },
+        paint: {
+          "text-color": "#8a7a6a",
+          "text-halo-color": "#f8f4f0",
+          "text-halo-width": 2,
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0.85, 15, 0.4],
+        },
+      },
+      {
+        id: "area-labels-local",
+        type: "symbol",
+        source,
+        "source-layer": "places",
+        filter: ["==", ["get", "rank"], 4],
+        minzoom: 11,
+        layout: {
+          "text-font": MAP_FONT,
+          "text-field": ["get", "name"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 11, 10, 14, 12],
+          "text-letter-spacing": 0.06,
+          "text-max-width": 7,
+          "symbol-sort-key": 4,
+        },
+        paint: {
+          "text-color": "#9a8a78",
+          "text-halo-color": "#f8f4f0",
+          "text-halo-width": 1.2,
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], 13, 0.9, 15, 0.5],
         },
       },
       // POI labels — name text below the dot
@@ -439,6 +443,8 @@ const homeIconSvg = `<svg width="18" height="18" viewBox="0 0 20 20" fill="none"
 map.addControl(makeMapControl("homeBtn", "My Trips", homeIconSvg), "top-left");
 map.addControl(makeMapControl("planBtn", "Trip Planning", planIconSvg), "top-left");
 map.addControl(makeMapControl("layersBtn", "Map Layers", layersIconSvg), "top-left");
+
+map.addControl(makeMapControl("reportBtn", "Report a map problem", reportIconSvg), "top-left");
 
 // ---------------------------------------------------------------------------
 // Loading state
@@ -618,7 +624,10 @@ map.on("load", () => {
   // -------------------------------------------------------------------
   // Click handlers for route drawing + trip features
   // -------------------------------------------------------------------
+  initReport(map, { canReport: () => !isDrawingRoute && !isDeleteMode });
+
   map.on("click", (e) => {
+    if (isReportPicking()) return; // report-ui.js handles this click
     if (isDeleteMode) {
       handleDeleteClick(e);
       return;
@@ -638,9 +647,11 @@ map.on("load", () => {
 
   // Gap pins on saved routes explain the straight leg (and link to the OSM fix).
   map.on("click", "trip-gap-pins", (e) => {
-    if (isDrawingRoute || isDeleteMode) return;
+    if (isDrawingRoute || isDeleteMode || isReportPicking()) return;
     const f = e.features[0];
-    showGapCard({ gap: f.geometry.coordinates, reason: f.properties.reason, length_m: f.properties.length_m });
+    let ways = [];
+    try { ways = JSON.parse(f.properties.gap_ways || "[]"); } catch { /* pin without way info */ }
+    showGapCard({ gap: f.geometry.coordinates, reason: f.properties.reason, length_m: f.properties.length_m, gap_m: f.properties.gap_m, ways });
   });
   map.on("mouseenter", "trip-gap-pins", () => { if (!isDrawingRoute && !isDeleteMode) map.getCanvas().style.cursor = "pointer"; });
   map.on("mouseleave", "trip-gap-pins", () => { if (!isDrawingRoute && !isDeleteMode) map.getCanvas().style.cursor = ""; });

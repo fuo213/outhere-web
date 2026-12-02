@@ -116,6 +116,48 @@ change tokens or principles. Propose, then log.
 
 ## Explorations (awaiting verdict)
 
+- 2026-12-01 · **Per-day moving time, daylight and honest estimates** (all
+  three backpacker reviews asked for it) · any trip with elevation;
+  `?demo=spanish-bottom`, or the line demo with a start date · calls made:
+  - **Model: Tobler's hiking function on the elevation profile** (read in
+    50 m steps), not Naismith. We have a real profile for every day, and
+    Tobler handles descents by itself (fastest at −5 %, slower on steep
+    downhill) where Naismith needs a separate descent rule. Deterministic,
+    one formula, no tuning per region. Tobler's speeds are for a walker
+    without a pack (3.1 mph flat), so pace scales them: **Relaxed 0.6,
+    Steady 0.75 (default, 2.3 mph flat), Fast 0.95**. Legs with no mapped
+    trail (`manual`, `straight` + `no_path`) walk at Tobler's off-path
+    3/5; `no_graph` lines and imported recordings at trail pace (we can't
+    tell). Transport legs take no time (`legFactor`, the hook #27's legs
+    use).
+  - **A range, skewed long:** the model's figure up to +25 %
+    ("4½–6 h moving"), half hours rounded outward; under an hour in
+    10-minute steps. Map figures run short (miles ~7 % under GPS, climb
+    ~7 % low, some days 25 %), so the range only extends upward.
+    Calibration check on the Maze demo's recorded days: elapsed time
+    (breaks included) ran 1.2–2.1x the Steady model; Maze ladders and
+    route-finding are slow, and the copy says "moving, breaks not
+    included".
+  - **Daylight:** NOAA's solar equations, vendored (`day-time.js`, within
+    2 min of published Moab tables), at the day's start point, shown in the
+    trip's own time zone (rough US zone boxes; Arizona has no DST), not the
+    browser's. A day **starts 1 h after sunrise** and is checked with the
+    slow end of the range: past sunset gets a rust-edged flag ("Longer than
+    the daylight…", the same treatment as the off-route flag), within an
+    hour of sunset a quiet "little light to spare" note. No start date: time
+    only.
+  - **Estimates look like estimates:** "~9.0 mi · ~+1,880 −1,600 ft", climb
+    to the nearest 10 ft (day header, chips and profile caption), rounded on the running total at each day boundary so the days still add up exactly to the shown total (as #31 does). Days whose
+    climb is partly Open-Meteo (a `mixed` route walking ≥100 m off the
+    graph, or an Open-Meteo route) say "climb partly from Open-Meteo …, less
+    certain". The note on why lives behind the trip's time chip
+    ("17–22 h moving · Steady"), which also holds the pace choice (the
+    existing `.seg` toggle). Tap, not hover, so it works on phones.
+  - **Pace is a per-browser preference** (`outhere_pace`), not trip data:
+    the format has no field for it. Proposed for the schema (outhere first).
+  - Not timed: day-hike spurs (consistent with day totals being route
+    miles; a spur shows its own "x mi rt").
+
 - 2026-11-11 · **Embedded planner on the landing hero** (`?embed=1`): the
   planner as a read-only demo in an iframe. Panel narrowed to 380 px on
   desktop and stacked under the map as a 46%-tall sheet on phones (the app's
@@ -287,6 +329,8 @@ change tokens or principles. Propose, then log.
 
 - 2026-12-01 · **Selecting a stretch of the line**: on the profile, press and drag on empty profile (touch: hold still ~0.4 s, then drag; a quick drag keeps reading the profile) bands an exact mile range in rust tint with rust edges, live on the map too; ends snap within 6 px to camps, section boundaries and the line ends. On release a small box over the band (same family as the readout box, clamped inside the drawing) reads "Mile 0.7 – 2.1 · 1.4 mi" with Boat / Shuttle / Drive and a quiet red Delete, plus "Delete: Camp 2 goes off your route" when it would. On the map a click selects one section, shift-click grows it in line order, "Select more" toggles sections (for touch); the menu then reads "3 sections · 2.9 mi". Esc or a click on the profile lets go · `.itin-range`, `.itin-range-box`, route-edit.js `openRangeMenu` · one gesture for "these miles are a boat ride" without placing anchors first. Snap to trails / Redraw stay single-section.
 - 2026-12-01 · **Move start**: a click on the start ring opens "Start · mile 0.0 / Move start"; the map then previews the new first stretch (rust dashed; routed along trails when the graph finds a path to the first anchor, else a straight line joining the line where it is nearest) or, on the line, dashes the stretch that would go · route-edit.js `startMoveStart` · the start is a decision, not a drag target, so it gets a two-step action with a preview.
+
+- 2026-11-11 · **Fix the map (report to OpenStreetMap)**: the gap card now has one rust "Report this gap" button plus a quiet text link "Open in the OSM editor"; once reported it reads "Reported on <date> · View note". The report dialog is the onboarding paper modal with an editable, pre-filled note, a plain "public on OpenStreetMap" line, and "Send note to OpenStreetMap" as its only rust button. If open notes already exist within 150 m they replace the form ("Mine is a different problem" reveals it). General entry: a flag button in the map's left controls (click, then click the spot; rust-active while armed) and right-click on the map · planner, any gap pin (`design/tools/scenes-report.json`) · reporting should feel like leaving a good note for a neighbour, not filing a ticket: specific text prefilled, honest about being public, no duplicate pile-ups.
 
 Format:
 `- YYYY-MM-DD · <what> · <where to see it> · <why it might be better>`

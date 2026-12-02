@@ -35,6 +35,7 @@ not, so tiles fail to load there). No install or build; edit and reload.
 | `trips-home.js` | `TripsStore`: multi-trip localStorage store (`outhere_trips_index`, `outhere_trip_<id>`, `outhere_active_trip`; migrates legacy `outhere_trip`). Trips home view: open / duplicate / export / delete / import |
 | `trip-panel.js` | `TripManager` (trip data model, internal `_schema_version` 4 migrations), notebook sidebar (overview, unassigned tray, continuous day story, drag-and-drop, inline stop editing), canonical export (`buildTripExport` + `validateTripExport`), `escapeHTML` / `escapeAttr` |
 | `itinerary-profile.js` | Pure: `buildItinerary(trip)` (day-by-day model: miles from geometry, elevation from each route's `elevation_profile`, stops projected onto the route) and `drawProfile()` (the sketchbook elevation profile as SVG, drawn at the real pixel width) |
+| `day-time.js` / `day-time-ui.js` | Pure: moving time per day (Tobler's hiking function on the elevation profile x pace; transport legs skipped via `legFactor`, off-trail legs at 3/5), NOAA sunrise/sunset, rough US time zones, the daylight check, estimate formatting (`tripEstimates`). UI: the pace preference (`outhere_pace` via `appStorage`, per browser, in memory in the embed: no trip field yet), the per-day time/sunset line, the trip time chip with the pace toggle and the note on why map figures run short |
 | `itinerary-panel.js` | The sticky profile in the trip panel: active day (IntersectionObserver), band click to scroll, compact strip while drawing, the `booot:active-day` signal |
 | `sketch.js` | The drawing kit: ink strokes, pencil hatching, paper grain, the hand-drawn glyph family (also used as stop icons) |
 | `planning.js` | Drawing the line (clicks only guide snapping; Shift = straight leg, Esc cancels, double-click finishes). Modes: new line, `redraw` (seeded at a cut, rejoins the faint old line), `spur` (day hike from a stop). Live routed preview, undo, gap card, legs → trip features (schema 1.1 `segments`), elevation profiles |
@@ -48,9 +49,11 @@ not, so tiles fail to load there). No install or build; edit and reload.
 | `map-trip-style.js` | How the trip is drawn on the map (itinerary direction B, "Trip chart"): inked route on a paper casing, colored-pencil `line-pattern` band per day, glyphs (tent, drop, day-hike arrow, start/end rings, gap pin), circled day numerals, italic labels, all rasterized at runtime with `map.addImage`. Drawing/preview leg styles. Active-day highlight (feature-state) + the `booot:active-day` event |
 | `gpx-core.js` / `gpx-import.js` | GPX import. Core is pure (parse via DOMParser, 1.5 m simplification, recorded-elevation profile and gain/loss with a 3 m hysteresis, route feature with `segments: [{mode:"imported"}]` + `source`). Import wires the trip panel: Import GPX (multi-select), drop files on the panel, "Assign by date". Client-side only; recorded elevation beats Open-Meteo for imported routes |
 | `gpx-match.js` / `route-names.js` | Pure. `matchTrack(graph, coords)` map-matches a recording to the routing graph (resample ~17 m, nearest way within 25 m, sticky to the previous way, junction/GPS-gap noise merged) and returns name runs + OSM way ids + a loop flag. `route-names.js` holds the auto-name rules (`deriveNameFromRuns`, `deriveImportedName` with loop names, `isGenericRouteName`), shared by planning.js and GPX import. Test: `FLATBUSH_DIR=<dir with node_modules/flatbush> [ZION_GRAPH=<graph json>] node design/tools/test-gpx-match.mjs` |
+| `osm-report.js` | Pure "Fix the map" logic: note text builders (gap + general problem, always ending with a Booot signature line), duplicate check (`nearbyNotesUrl` / `parseNotes`), `createNote` (anonymous POST to `{api}/api/0.6/notes.json`, typed `NoteError` kinds, optional `authHeaders` slot for a later OAuth path), `ReportedSpots` localStorage store (`outhere_osm_reports`, 75 m, per API base), iD link (`osmEditUrl`: `/edit?editor=id#id=w<way>&map=19/lat/lon`), `resolveOsmApiBase`. Test: `node design/tools/test-osm-report.mjs` |
+| `report-ui.js` | The report dialog (checks existing notes, editable text, send, sent/error/reported states), the pick-a-spot flag control (`#reportBtn`) and right-click entry. All OSM-provided text via `textContent`. Gap card wiring is in `planning.js` `showGapCard` |
 | `routing.js` | Trail routing: loads the region's `booot-trail-graph`, flatbush snapping (meters), A* |
 | `elevation-dem.js` | Pure: elevation for routed legs from our own USGS 3DEP data. Loads the graph's `booot-trail-elev` sidecar (`routing_graph.elevation` in the catalog) and `profileForRoute(route, graph, { fill })` returns `{ profile_ft, gain_ft, loss_ft, spacing_m, source }` or null |
-| `place-search.js` | Pure: place search over the region's `booot-place-index` v1 (`decodeIndex`, `search` with exact > prefix > word-start > substring ranking, case/diacritic-insensitive, `highlightRanges`, `describeEntry`, `indexesForRegion`). Test: `node design/tools/test-place-search.mjs` (`PLACE_INDEX=<file>` adds a real-data test) |
+| `place-search.js` | Pure: place search over the region's `booot-place-index` v1 (`decodeIndex`, `search` with exact > prefix > word-start > substring ranking, case/diacritic-insensitive, `highlightRanges`, `describeEntry`, `indexesForRegion`; leading "the" in the query is ignored, identical result rows collapse, an edit-distance typo fallback runs only when nothing matches, `otherRegionIndexes` feeds the "found in other regions" rows when the active region has no match). Test: `node design/tools/test-place-search.mjs` (`PLACE_INDEX=<file>` adds a real-data test) |
 | `place-search-ui.js` | The search box (`#placeSearch`, top centre; own row on phones): combobox with keyboard nav (`/` focuses, arrows, Enter, Esc), lazy index load on first focus, fly-to plus a pin with the name. Hidden unless the active region has `place_index` in the catalog; a full-state region searches all of that state's indexed regions together |
 | `layer-styles.js` | `LayerStyleManager`: per-layer color / width / dash / opacity overrides via `setPaintProperty`, persisted to `outhere_layer_styles` |
 | `styles.css` | App feature styles on the design tokens (loaded after `design/tokens.css`, `motion.css`, `components.css`) |
@@ -95,7 +98,11 @@ free (see product principles in `../CLAUDE.md`); pin exact versions.
   pipeline style (`outhere/tile_generator.py` `create_style_spec()`, published
   as `tiles.booot.org/{state}/metadata/style.json`). The app does not fetch
   `style.json`. This is known drift: change the pipeline style first, then
-  mirror it here. Source-layer names (`trails`, `pois`, `water`, `roads`,
+  mirror it here. (2026-12-01: the area-label layers were fixed that way:
+  `create_style_spec()` in outhere PR "place index quality" first, then the
+  same layer order/halo/opacity here. They sit above `trails` and `pois`,
+  below `poi-labels`. The map style uses literal hex colours like the pipeline;
+  CSS token names only matter for layers added at runtime.) Source-layer names (`trails`, `pois`, `water`, `roads`,
   `protected_areas`, `contours`) and properties come from the pipeline.
 - **`map.setStyle()` wipes runtime sources/layers** (trip rendering, drawing
   and snap previews). Anything added outside `buildStyle()` must be re-added
@@ -417,6 +424,19 @@ with a `routing_graph`. Exports write `schema_version` "1.1" with per-leg `segme
   and preview timing. On the 2026-11-07 OSM graph (zion d9883fc4) expect
   2.18 / 14.64 / 6.54 mi; distances move with OSM edits (the Feb-2026 graph
   gave 2.11 / 14.57 / 6.54 before Walter's Wiggles was re-mapped in more detail).
+
+## Fix the map (OSM Notes)
+
+Gap card and a general "Report a map problem" (flag control, right-click) post an
+anonymous OSM Note after the user reviews the text; nothing is sent without
+the Send click. **Never test against production OSM.** `OSM_API_BASE`
+(`config.js`) is `https://api.openstreetmap.org` unless `?osmapi=sandbox` is on
+localhost or a `*.outhere-web.pages.dev` preview, which switches to
+`https://master.apis.dev.openstreetmap.org` (the dialog then shows a "Test mode"
+line; reported spots are stored per API base). `routing.js` `gapFor()` now also
+returns `ways` (OSM id, name, highway) and `dist_m` for the note text. Scenes:
+`design/tools/scenes-report.json` (use `--base <preview>`; they post to the
+sandbox). Sign-in (OAuth) is not built: pass `authHeaders` to `createNote`.
 
 ## Place search and area labels
 

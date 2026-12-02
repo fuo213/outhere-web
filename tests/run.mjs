@@ -7,6 +7,7 @@ import "./line-edit.test.mjs";
 import "./line-delete.test.mjs";
 import "./line-range.test.mjs";
 import "./elevation.test.mjs";
+import "./day-time.test.mjs";
 
 const { passed, failed } = await done();
 console.log(`\n${passed} passed, ${failed} failed`);

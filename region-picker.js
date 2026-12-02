@@ -213,19 +213,27 @@ export function applyRegion(region, { fly = true } = {}) {
   }
 }
 
-/** User picked a region in the panel. */
-function selectRegion(region) {
-  if (!region.available) return;
-  closeRegionPanel();
-  if (region.id === activeRegion.id) return;
-
-  applyRegion(region);
+/**
+ * Switch to a region and, when a trip is open, move the trip's home region
+ * with it. `opts` go to applyRegion (place search passes `fly: false` and
+ * flies to the chosen place itself).
+ */
+export function switchRegion(region, opts) {
+  if (!region?.available || region.id === activeRegion.id) return;
+  applyRegion(region, opts);
 
   // An explicit switch while a trip is open moves the trip's home region too.
   if (TripManager.currentTrip) {
     TripManager.currentTrip.properties.region = region.id;
     TripManager.save();
   }
+}
+
+/** User picked a region in the panel. */
+function selectRegion(region) {
+  if (!region.available) return;
+  closeRegionPanel();
+  switchRegion(region);
 }
 
 // ---------------------------------------------------------------------------
