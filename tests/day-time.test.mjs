@@ -246,3 +246,27 @@ test("trip (1.1): the Spanish Bottom demo gets a time and a May sunset per day",
   const w = tripEstimates(trip, { pace: "relaxed" });
   assert.deepEqual(w.days.map((d) => d.daylight.status), ["tight", "tight", "ok", "ok", "ok"]);
 });
+
+import { cumulativeRound } from "../day-time.js";
+
+test("climb rounding: days rounded to 10 ft add up exactly to the rounded total", () => {
+  // Rounding each day alone gives 1,880 + 300 + 1,580 + 70 + 700 = 4,530; the total (4,549) rounds to 4,550.
+  const days = [1883, 304, 1584, 74, 704];
+  const r = cumulativeRound(days);
+  assert.ok(r.every((v) => v % 10 === 0));
+  assert.equal(r.reduce((a, b) => a + b, 0), Math.round(days.reduce((a, b) => a + b, 0) / 10) * 10);
+  assert.equal(days.map((d) => Math.round(d / 10) * 10).reduce((a, b) => a + b, 0), 4530);
+  assert.equal(r.reduce((a, b) => a + b, 0), 4550);
+  r.forEach((v, i) => assert.ok(Math.abs(v - days[i]) <= 10, `day ${i}: ${v} vs ${days[i]}`));
+  assert.deepEqual(cumulativeRound([0, 1234, 0]), [0, 1230, 0]); // rest days stay 0
+});
+
+test("climb rounding: the line demo's days sum to its caption total", async () => {
+  globalThis.crypto ??= (await import("node:crypto")).webcrypto;
+  const { displayTrip } = await import("../line-model.js");
+  const { buildItinerary } = await import("../itinerary-profile.js");
+  const trip = JSON.parse(readFileSync(new URL("../design/fixtures/spanish-bottom-2026.line.trip.geojson", import.meta.url)));
+  const model = buildItinerary(displayTrip(trip, buildPlan(trip)));
+  const gains = model.days.map((d) => d.pieces.reduce((a, p) => a + p.gain, 0));
+  assert.equal(cumulativeRound(gains).reduce((a, b) => a + b, 0), Math.round(model.gain / 10) * 10);
+});

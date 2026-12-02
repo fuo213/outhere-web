@@ -147,7 +147,7 @@ change tokens or principles. Propose, then log.
     hour of sunset a quiet "little light to spare" note. No start date: time
     only.
   - **Estimates look like estimates:** "~9.0 mi · ~+1,880 −1,600 ft", climb
-    to the nearest 10 ft (day header, chips and profile caption). Days whose
+    to the nearest 10 ft (day header, chips and profile caption), rounded on the running total at each day boundary so the days still add up exactly to the shown total (as #31 does). Days whose
     climb is partly Open-Meteo (a `mixed` route walking ≥100 m off the
     graph, or an Open-Meteo route) say "climb partly from Open-Meteo …, less
     certain". The note on why lives behind the trip's time chip

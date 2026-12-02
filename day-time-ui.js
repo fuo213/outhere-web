@@ -10,8 +10,9 @@
 
 import {
   tripEstimates, formatHoursRange, formatClock, approxMiles, approxFt, PACES, DEFAULT_PACE,
-  START_AFTER_SUNRISE_H, ESTIMATE_NOTE,
+  START_AFTER_SUNRISE_H, ESTIMATE_NOTE, cumulativeRound,
 } from "./day-time.js";
+import { appStorage } from "./config.js"; // in memory in embed mode
 
 const PACE_KEY = "outhere_pace";
 const MI = 1609.344;
@@ -19,13 +20,13 @@ const MI = 1609.344;
 // The pace is a planner preference, not trip data: the trip format has no
 // field for it yet (proposed for the outhere schema first). Per browser.
 let pace = DEFAULT_PACE;
-try { const v = localStorage.getItem(PACE_KEY); if (PACES[v]) pace = v; } catch { /* storage blocked */ }
+try { const v = appStorage.getItem(PACE_KEY); if (PACES[v]) pace = v; } catch { /* storage blocked */ }
 
 export const getPace = () => pace;
 export function setPace(p) {
   if (!PACES[p]) return;
   pace = p;
-  try { localStorage.setItem(PACE_KEY, p); } catch { /* storage blocked: memory only */ }
+  try { appStorage.setItem(PACE_KEY, p); } catch { /* storage blocked: memory only */ }
 }
 
 let est = null;
@@ -41,11 +42,31 @@ export const currentEstimates = () => est;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clock = (d) => formatClock(d, est?.timeZone || null);
 
+let climbs = null; // per day: { gain, loss } rounded to 10 ft cumulatively
+
+/**
+ * Per-day climb for this render, from the profile model (buildItinerary):
+ * each day rounded to 10 ft on the running total, so the days add up
+ * exactly to the caption's ~total.
+ */
+export function setDayClimbs(model) {
+  const days = model?.mode === "days" ? model.days : [];
+  const sum = (d, k) => d.pieces.reduce((a, p) => a + (p[k] || 0), 0);
+  const g = cumulativeRound(days.map((d) => sum(d, "gain")));
+  const l = cumulativeRound(days.map((d) => sum(d, "loss")));
+  climbs = days.map((_, i) => ({ gain: g[i], loss: l[i] }));
+}
+
 /** "~9.0 mi · ~+1,880 −1,600 ft": map figures, shown as estimates. */
-export function daySumHTML(mi, gain, loss) {
+export function daySumHTML(mi, gain, loss, dayIndex = null) {
   if (!(mi > 0)) return "";
+  const r = dayIndex != null ? climbs?.[dayIndex] : null;
   let s = approxMiles(mi);
-  if (gain > 0 || loss > 0) s += ` · ${approxFt(gain)}<span class="loss"> ${approxFt(loss, "−").slice(1)}</span> ft`;
+  if (gain > 0 || loss > 0) {
+    const fg = r ? `~+${r.gain.toLocaleString("en-US")}` : approxFt(gain);
+    const fl = r ? `\u2212${r.loss.toLocaleString("en-US")}` : approxFt(loss, "\u2212").slice(1);
+    s += ` · ${fg}<span class="loss"> ${fl}</span> ft`;
+  }
   return s;
 }
 

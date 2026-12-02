@@ -292,6 +292,23 @@ export const approxMiles = (mi) => `~${mi.toFixed(1)} mi`;
 /** Climb to the nearest 10 ft: "~+1,880" (no unit; callers add " ft"). */
 export const approxFt = (ft, sign = "+") => `~${sign}${(Math.round(ft / 10) * 10).toLocaleString("en-US")}`;
 
+/**
+ * Round a run of per-day figures to `step` so they still add up to the
+ * rounded total: round the running total at each day boundary and take
+ * differences (as climbBetween does for the curve). So days shown to 10 ft
+ * sum exactly to the trip's ~total.
+ */
+export function cumulativeRound(values, step = 10) {
+  let run = 0, prev = 0;
+  return values.map((v) => {
+    run += Number.isFinite(v) ? v : 0;
+    const r = Math.round(run / step) * step;
+    const d = r - prev;
+    prev = r;
+    return d;
+  });
+}
+
 /** The quiet note behind every estimate (kept in one place so web copy stays consistent). */
 export const ESTIMATE_NOTE = "Map figures run short: routed miles measured about 7% under GPS tracks, and 3DEP climb about 7% low overall (some days 25%). Times are moving time at your pace from Tobler’s hiking function, breaks not included; legs with no mapped trail are timed slower.";
 

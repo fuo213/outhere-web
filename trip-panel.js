@@ -39,7 +39,7 @@ import { getActiveRegionId } from "./region-picker.js"; // circular; only used a
 import { initGpxImport, refreshGpxActions } from "./gpx-import.js"; // circular; only used at runtime
 import { isLineTrip, syncLineTrip, displayTrip, convertTypedVertices, canConvertToLine } from "./line-model.js";
 import { renderLineDays } from "./line-panel.js"; // circular; only used at runtime
-import { refreshEstimates, daySumHTML, dayTimeHTML, timeChipHTML, estimatePanelHTML, wireEstimateChip } from "./day-time-ui.js";
+import { refreshEstimates, setDayClimbs, daySumHTML, dayTimeHTML, timeChipHTML, estimatePanelHTML, wireEstimateChip } from "./day-time-ui.js";
 import { initStops, closeStopMenu } from "./stops.js"; // circular; only used at runtime
 import { initRouteEdit, closeLineMenu, snapshot, showToast } from "./route-edit.js"; // circular; only used at runtime
 
@@ -784,6 +784,7 @@ function renderDaySections() {
     if (activeDayId && !trip.days.some(d => d.id === activeDayId)) setActiveDayHighlight(null);
     const model = buildItinerary(lineView);
     model.line = true;
+    setDayClimbs(model);
     const sections = renderLineDays(container, trip, linePlan, model);
     updateItinerary(trip, sections, model);
     return;
@@ -796,6 +797,7 @@ function renderDaySections() {
 
   const model = buildItinerary(trip);
   const modelDays = model.mode === "days" ? model.days : [];
+  setDayClimbs(model);
   const tripIsEmpty = trip.features.length === 0;
   const sections = trip.days.map((day, idx) => buildDaySection(day, idx, modelDays[idx], tripIsEmpty));
   sections.forEach(s => container.appendChild(s));
@@ -979,7 +981,7 @@ function buildDaySection(day, dayIndex, mday, tripIsEmpty) {
   // Route miles only, so the header matches the profile's day tag; day-hike
   // spurs show their own round trip in the stop list.
   const routeMi = dayFeatures.reduce((m, f) => m + (getDisplayType(f.properties) === "route" ? (f.properties.main_route_distance_mi || 0) : 0), 0);
-  const sum = daySumHTML(routeMi, stats.totalElevGain, stats.totalElevLoss);
+  const sum = daySumHTML(routeMi, stats.totalElevGain, stats.totalElevLoss, dayIndex);
   section.innerHTML = `
     <header class="itin-day-head">
       <h3 class="itin-day-label" id="${labelId}">Day ${n}</h3>

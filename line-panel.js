@@ -77,7 +77,7 @@ function buildSection(d, trip, plan, mday, { last, loop }) {
     const mi = (d.toM - d.fromM) / MI;
     const gain = mday?.pieces?.reduce((a, p) => a + (p.gain || 0), 0) || 0;
     const loss = mday?.pieces?.reduce((a, p) => a + (p.loss || 0), 0) || 0;
-    sum = daySumHTML(mi, gain, loss);
+    sum = daySumHTML(mi, gain, loss, d.i);
   }
   const title = d.kind === "rest"
     ? `Rest day at ${endLabel(d.to)}`
