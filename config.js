@@ -12,7 +12,7 @@ import { resolveOsmApiBase } from "./osm-report.js";
 // on booot.org. No trips home, no import/export, nothing read from or written
 // to the visitor's saved data. See "Embed mode" in CLAUDE.md.
 // ---------------------------------------------------------------------------
-export const EMBED = new URLSearchParams(location.search).get("embed") === "1";
+export const EMBED = typeof location !== "undefined" && new URLSearchParams(location.search).get("embed") === "1";
 
 /**
  * Key-value storage for the app's own state (trips, active region, catalog

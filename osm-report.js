@@ -183,7 +183,7 @@ export function sendBlock({ choice, sentCount = 0 } = {}) {
   return null;
 }
 
-/** Notes sent in this browser session (sessionStorage, injectable; in memory when blocked). */
+/** Notes sent in this browser session (injectable storage; in memory when none). */
 export class SessionCap {
   constructor(storage, key = "outhere_osm_session_notes") {
     this.storage = storage;
