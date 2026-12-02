@@ -16,6 +16,7 @@
  */
 
 import { map } from "./app.js"; // circular with app.js; only used at runtime
+import { EMBED } from "./config.js";
 import {
   cancelDrawing,
   startRouteDrawing,
@@ -243,6 +244,7 @@ export const TripManager = {
   },
 
   save() {
+    if (this.demo && this.currentTrip) window.dispatchEvent(new Event("booot:demo-edited")); // embed: shows "Reset demo"
     if (!this.currentTrip || this.demo) return; // the demo is a copy: never written to storage
     const props = this.currentTrip.properties;
     if (!props.trip_id) props.trip_id = crypto.randomUUID();
@@ -389,6 +391,7 @@ export function buildTripExport(trip) {
   const out = JSON.parse(JSON.stringify(trip));
   out.properties.schema_version = isLineTrip(trip) ? LINE_SCHEMA_VERSION : TRIP_SCHEMA_VERSION;
   for (const d of out.days || []) delete d._key; // internal: which camp a day ends at
+  for (const f of out.features || []) if (f.properties) delete f.properties._climb_ft; // internal: per-day climb curve
   // The UI edits `readme`; write `notes` from the same value for mobile.
   out.properties.notes = out.properties.readme || "";
   if (out.properties.dates === undefined) out.properties.dates = null;
@@ -1636,12 +1639,15 @@ function handleFileUpload(file) {
 
 /** Map padding used to keep the visible map centered next to the open panel. */
 function panelMapPadding() {
-  // On mobile the panel overlays the full map — don't pad.
-  return window.innerWidth <= 640 ? 0 : 520;
+  // On mobile the panel overlays the full map — don't pad. (The embed's panel
+  // is narrower and stacks under the map on phones; see embed.css.)
+  if (window.innerWidth <= 640) return 0;
+  return EMBED ? document.getElementById("tripPanel").offsetWidth : 520;
 }
 
 /** Re-align the floating planning toolbar with the Plan map control. */
 export function alignPlanningToolbar() {
+  if (EMBED) return; // no Plan control in the embed: embed.css places the toolbar
   const planBtnEl = document.getElementById("planBtn");
   const planningToolbarEl = document.getElementById("planningToolbar");
   if (planBtnEl && planningToolbarEl) {

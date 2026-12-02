@@ -5,7 +5,7 @@
  * text, names) is set with textContent, never as HTML.
  */
 
-import { OSM_API_BASE } from "./config.js";
+import { OSM_API_BASE, appStorage } from "./config.js";
 import {
   PROBLEM_KINDS, ERROR_COPY, PRODUCTION_API,
   gapNoteText, problemNoteText, isUntouched, hasUserContent,
@@ -14,17 +14,11 @@ import {
   CHOICE_WALKED, CHOICE_MAP_ONLY, SessionCap, sendBlock, submitReport, withWalkedLine, MAX_NOTES_PER_SESSION,
 } from "./osm-report.js";
 
-const store = (() => {
-  let s = null;
-  try { s = window.localStorage; } catch { /* blocked */ }
-  return new ReportedSpots(s);
-})();
+const store = new ReportedSpots(appStorage);
 
-const cap = (() => {
-  let s = null;
-  try { s = window.sessionStorage; } catch { /* blocked */ }
-  return new SessionCap(s);
-})();
+// appStorage has no session scope (it is localStorage, or memory in embed mode), and a
+// per-session cap must not outlive the session, so the count is kept in memory only.
+const cap = new SessionCap(null);
 
 /** The report already made for a spot, or null (card shows "Reported on ..."). */
 /** The flag icon on the report button; also shown inline in the unnamed-trail hint. */
