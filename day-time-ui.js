@@ -73,7 +73,7 @@ export function dayTimeHTML(i) {
   if (dl?.status === "dark" && dl.sunset) {
     flag = `<p class="itin-day-flag" role="note">Longer than the daylight. Starting at <span class="num">${esc(clock(dl.start))}</span>, ${START_AFTER_SUNRISE_H} h after sunrise, the slow end of this estimate finishes after dark (<span class="num">${esc(clock(dl.finish))}</span>), before any breaks.</p>`;
   } else if (dl?.status === "tight") {
-    notes.unshift(`little light to spare: the slow end finishes around ${esc(clock(dl.finish))} from a ${esc(clock(dl.start))} start, before breaks`);
+    notes.unshift(`little light to spare: starting at ${esc(clock(dl.start))}, the slow end finishes around ${esc(clock(dl.finish))}, before breaks`);
   } else if (dl?.status === "dark" && dl.polar) {
     flag = `<p class="itin-day-flag" role="note">The sun doesn’t rise on this day here.</p>`;
   }
