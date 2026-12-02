@@ -116,6 +116,48 @@ change tokens or principles. Propose, then log.
 
 ## Explorations (awaiting verdict)
 
+- 2026-12-01 · **Per-day moving time, daylight and honest estimates** (all
+  three backpacker reviews asked for it) · any trip with elevation;
+  `?demo=spanish-bottom`, or the line demo with a start date · calls made:
+  - **Model: Tobler's hiking function on the elevation profile** (read in
+    50 m steps), not Naismith. We have a real profile for every day, and
+    Tobler handles descents by itself (fastest at −5 %, slower on steep
+    downhill) where Naismith needs a separate descent rule. Deterministic,
+    one formula, no tuning per region. Tobler's speeds are for a walker
+    without a pack (3.1 mph flat), so pace scales them: **Relaxed 0.6,
+    Steady 0.75 (default, 2.3 mph flat), Fast 0.95**. Legs with no mapped
+    trail (`manual`, `straight` + `no_path`) walk at Tobler's off-path
+    3/5; `no_graph` lines and imported recordings at trail pace (we can't
+    tell). Transport legs take no time (`legFactor`, the hook #27's legs
+    use).
+  - **A range, skewed long:** the model's figure up to +25 %
+    ("4½–6 h moving"), half hours rounded outward; under an hour in
+    10-minute steps. Map figures run short (miles ~7 % under GPS, climb
+    ~7 % low, some days 25 %), so the range only extends upward.
+    Calibration check on the Maze demo's recorded days: elapsed time
+    (breaks included) ran 1.2–2.1x the Steady model; Maze ladders and
+    route-finding are slow, and the copy says "moving, breaks not
+    included".
+  - **Daylight:** NOAA's solar equations, vendored (`day-time.js`, within
+    2 min of published Moab tables), at the day's start point, shown in the
+    trip's own time zone (rough US zone boxes; Arizona has no DST), not the
+    browser's. A day **starts 1 h after sunrise** and is checked with the
+    slow end of the range: past sunset gets a rust-edged flag ("Longer than
+    the daylight…", the same treatment as the off-route flag), within an
+    hour of sunset a quiet "little light to spare" note. No start date: time
+    only.
+  - **Estimates look like estimates:** "~9.0 mi · ~+1,880 −1,600 ft", climb
+    to the nearest 10 ft (day header, chips and profile caption), rounded on the running total at each day boundary so the days still add up exactly to the shown total (as #31 does). Days whose
+    climb is partly Open-Meteo (a `mixed` route walking ≥100 m off the
+    graph, or an Open-Meteo route) say "climb partly from Open-Meteo …, less
+    certain". The note on why lives behind the trip's time chip
+    ("17–22 h moving · Steady"), which also holds the pace choice (the
+    existing `.seg` toggle). Tap, not hover, so it works on phones.
+  - **Pace is a per-browser preference** (`outhere_pace`), not trip data:
+    the format has no field for it. Proposed for the schema (outhere first).
+  - Not timed: day-hike spurs (consistent with day totals being route
+    miles; a spur shows its own "x mi rt").
+
 - 2026-11-11 · **Embedded planner on the landing hero** (`?embed=1`): the
   planner as a read-only demo in an iframe. Panel narrowed to 380 px on
   desktop and stacked under the map as a 46%-tall sheet on phones (the app's

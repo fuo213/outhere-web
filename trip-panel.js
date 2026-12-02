@@ -39,6 +39,7 @@ import { getActiveRegionId } from "./region-picker.js"; // circular; only used a
 import { initGpxImport, refreshGpxActions } from "./gpx-import.js"; // circular; only used at runtime
 import { isLineTrip, syncLineTrip, displayTrip, convertTypedVertices, canConvertToLine } from "./line-model.js";
 import { renderLineDays } from "./line-panel.js"; // circular; only used at runtime
+import { refreshEstimates, setDayClimbs, daySumHTML, dayTimeHTML, timeChipHTML, estimatePanelHTML, wireEstimateChip } from "./day-time-ui.js";
 import { initStops, closeStopMenu } from "./stops.js"; // circular; only used at runtime
 import { initRouteEdit, closeLineMenu, snapshot, showToast } from "./route-edit.js"; // circular; only used at runtime
 
@@ -195,6 +196,7 @@ export const TripManager = {
     // it), then draw a day-split view of the line with the same chart code.
     linePlan = trip && isLineTrip(trip) ? syncLineTrip(trip) : null;
     lineView = linePlan ? displayTrip(trip, linePlan) : null;
+    refreshEstimates(trip, linePlan); // moving time + daylight per day (day-time-ui.js)
     if (map.getSource("trip")) {
       // Routed routes/spurs also render per leg (trail / manual / straight
       // + gap pins); the overlay never touches the stored trip.
@@ -707,12 +709,15 @@ function renderMetaChips() {
 
   const chips = [];
   if (totalMi > 0) chips.push(
-    `<div class="meta-chip"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><polyline points="1,10 4,3 6,7 8,1 11,10"/></svg>${totalMi.toFixed(1)} mi${dayhikeHTML}</div>`
+    `<div class="meta-chip"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><polyline points="1,10 4,3 6,7 8,1 11,10"/></svg>~${totalMi.toFixed(1)} mi${dayhikeHTML}</div>`
   );
   if (dayCount > 0) chips.push(
     `<div class="meta-chip"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="2" width="10" height="9" rx="1"/><line x1="1" y1="5" x2="11" y2="5"/><line x1="4" y1="1" x2="4" y2="3"/><line x1="8" y1="1" x2="8" y2="3"/></svg>${dayCount} day${dayCount !== 1 ? "s" : ""}</div>`
   );
+  const timeChip = timeChipHTML();
+  if (timeChip) chips.push(timeChip, estimatePanelHTML());
   el.innerHTML = chips.join("");
+  wireEstimateChip(el, () => TripManager.render());
 }
 
 // ---------------------------------------------------------------------------
@@ -779,6 +784,7 @@ function renderDaySections() {
     if (activeDayId && !trip.days.some(d => d.id === activeDayId)) setActiveDayHighlight(null);
     const model = buildItinerary(lineView);
     model.line = true;
+    setDayClimbs(model);
     const sections = renderLineDays(container, trip, linePlan, model);
     updateItinerary(trip, sections, model);
     return;
@@ -791,6 +797,7 @@ function renderDaySections() {
 
   const model = buildItinerary(trip);
   const modelDays = model.mode === "days" ? model.days : [];
+  setDayClimbs(model);
   const tripIsEmpty = trip.features.length === 0;
   const sections = trip.days.map((day, idx) => buildDaySection(day, idx, modelDays[idx], tripIsEmpty));
   sections.forEach(s => container.appendChild(s));
@@ -974,20 +981,14 @@ function buildDaySection(day, dayIndex, mday, tripIsEmpty) {
   // Route miles only, so the header matches the profile's day tag; day-hike
   // spurs show their own round trip in the stop list.
   const routeMi = dayFeatures.reduce((m, f) => m + (getDisplayType(f.properties) === "route" ? (f.properties.main_route_distance_mi || 0) : 0), 0);
-  let sum = "";
-  if (routeMi > 0) {
-    sum = `${routeMi.toFixed(1)} mi`;
-    if (stats.totalElevGain > 0 || stats.totalElevLoss > 0) {
-      sum += ` · +${stats.totalElevGain.toLocaleString("en-US")}<span class="loss"> −${stats.totalElevLoss.toLocaleString("en-US")}</span> ft`;
-    }
-  }
+  const sum = daySumHTML(routeMi, stats.totalElevGain, stats.totalElevLoss, dayIndex);
   section.innerHTML = `
     <header class="itin-day-head">
       <h3 class="itin-day-label" id="${labelId}">Day ${n}</h3>
       ${dateLabel ? `<span class="itin-day-date">${escapeHTML(dateLabel)}</span>` : ""}
       ${ruleSVG(dayIndex)}
       ${sum ? `<span class="itin-day-sum">${sum}</span>` : ""}
-    </header>`;
+    </header>${dayTimeHTML(dayIndex)}`;
 
   // ── Body: the drop target. Routes first (the first one is the day's
   // title), then the notes, then stops in walking order. ─────────────────────
