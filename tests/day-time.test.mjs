@@ -270,3 +270,45 @@ test("climb rounding: the line demo's days sum to its caption total", async () =
   const gains = model.days.map((d) => d.pieces.reduce((a, p) => a + p.gain, 0));
   assert.equal(cumulativeRound(gains).reduce((a, b) => a + b, 0), Math.round(model.gain / 10) * 10);
 });
+
+// ---- Slope clamp, gap legs, unreliable figures (fix/day-time-clamp) ----
+import { MAX_SLOPE, MIN_KMH } from "../day-time.js";
+
+test("Tobler is clamped: a 100% grade (or worse) gets the 50% grade speed, never ~0", () => {
+  near(toblerKmh(1), toblerKmh(MAX_SLOPE), 1e-9);
+  near(toblerKmh(-50), toblerKmh(-MAX_SLOPE), 1e-9);
+  assert.ok(toblerKmh(1e6) >= MIN_KMH && Number.isFinite(toblerKmh(NaN)));
+});
+
+test("time: a 100% grade step takes bounded time", () => {
+  const total = 100, riseFt = total / 0.3048; // 100 m up over 100 m
+  const h = movingHours({ profile: ramp(riseFt), total, pace: 1 }).hours;
+  near(h, 0.1 / toblerKmh(MAX_SLOPE), 1e-9);
+});
+
+test("time: zero-length steps and spans add nothing and stay finite", () => {
+  const r = movingHours({ profile: flat(), total: 1000, from: 400, to: 400, pace: 1 });
+  assert.equal(r.hours, 0);
+  const z = movingHours({ profile: flat(), total: 0, pace: 1 });
+  assert.equal(z.hours, 0);
+});
+
+test("time: a steep straight gap leg is timed on distance at the off-path rate", () => {
+  const total = 2 * KM, riseFt = (50 * total) / 0.3048; // absurd 5000% slope
+  const legs = [{ a: 0, b: total, seg: { mode: "manual" } }];
+  const r = movingHours({ profile: ramp(riseFt), total, legs, pace: 1 });
+  near(r.hours, 2 / (toblerKmh(0) * OFF_PATH), 1e-6);
+  const trail = movingHours({ profile: ramp(riseFt), total, pace: 1 }).hours;
+  assert.ok(Number.isFinite(trail) && trail < 48);
+});
+
+test("estimates: an absurd or non-finite day is withheld, never shown", () => {
+  const trip = { days: [{ features: ["a"] }], features: [{ properties: { _id: "a", type: "route",
+    segments: [{ mode: "trail", coord_range: [0, 1] }], elevation_profile: [0, 1e12] },
+    geometry: { type: "LineString", coordinates: [[-112.9, 37.2], [-112.9, 37.3]] } }] };
+  const d = tripEstimates(trip).days[0];
+  assert.ok(Number.isFinite(d.hi) && d.hi < 48 * 1.25 + 1e-9);
+  assert.equal(formatHoursRange(NaN, NaN), "");
+  assert.equal(formatHoursRange(2.65e13, 3.3e13), "");
+  assert.equal(formatHoursRange(5, 6.25), "5–6½ h");
+});

@@ -81,6 +81,7 @@ export function dayTimeHTML(i) {
   const parts = [];
   if (!d.rest && d.hi > 0) parts.push(`<span class="num">${esc(formatHoursRange(d.lo, d.hi))}</span> moving`);
   else if (!d.rest && d.pending) parts.push(`Time once elevation is in`);
+  else if (!d.rest && d.unreliable) parts.push(`No time estimate for this day`);
   const dl = d.daylight;
   if (dl?.sunset) parts.push(`sunset <span class="num">${esc(clock(dl.sunset))}</span>`);
   else if (dl?.polar) parts.push(dl.polar === "day" ? "no sunset" : "no sunrise");

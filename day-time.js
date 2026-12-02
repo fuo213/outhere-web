@@ -10,8 +10,11 @@
  * in 50 m steps (dense enough to see a switchback grade, coarse enough that
  * DEM noise doesn't count as slope). Tobler's own numbers are for a walker
  * without a pack (5.0 km/h, 3.1 mph on the flat), so the pace setting scales
- * them for a loaded backpacker. Legs with no mapped trail (a Shift leg, or
- * the trails don't connect) walk at Tobler's off-path rate, 3/5 of on-trail.
+ * them for a loaded backpacker. Slope per step is clamped to ±MAX_SLOPE and
+ * speed floored at MIN_KMH so no step can take unbounded time. Legs with no
+ * mapped trail (a Shift leg, or the trails don't connect) are straight lines,
+ * not paths: they are timed on distance alone at Tobler's flat off-path rate,
+ * 3/5 of on-trail, whatever their apparent slope.
  * Transport legs (boat, shuttle, drive) take no walking time.
  *
  * The estimate is a range: the model's figure on the map's numbers, up to
@@ -51,9 +54,23 @@ export const OFF_PATH = 0.6;
 /** Profile is read in steps of about this many metres. */
 export const STEP_M = 50;
 
-/** Tobler's hiking function, km/h, for slope = rise / run. */
+/**
+ * Slope bound for timing a step (rise / run, either direction). Tobler's speed
+ * tends to 0 as slope grows, so a single huge apparent slope (a straight leg
+ * across a canyon, a DEM spike) would otherwise give an unbounded time. 0.5
+ * (a 50 % grade, ~27°) is steeper than almost any walked trail; at it Tobler
+ * gives 0.9 km/h up and 1.3 km/h down, already scramble pace.
+ */
+export const MAX_SLOPE = 0.5;
+/** Floor on Tobler's speed (km/h, before pace): belt and braces behind MAX_SLOPE. */
+export const MIN_KMH = 0.5;
+/** A day this long is not a walking estimate we trust (bad profile or geometry): shown as unavailable. */
+export const MAX_DAY_HOURS = 48;
+
+/** Tobler's hiking function, km/h, for slope = rise / run (clamped to ±MAX_SLOPE, floored at MIN_KMH). */
 export function toblerKmh(slope) {
-  return 6 * Math.exp(-3.5 * Math.abs(slope + 0.05));
+  const s = Number.isFinite(slope) ? Math.max(-MAX_SLOPE, Math.min(MAX_SLOPE, slope)) : 0;
+  return Math.max(MIN_KMH, 6 * Math.exp(-3.5 * Math.abs(s + 0.05)));
 }
 
 /**
@@ -127,7 +144,10 @@ export function movingHours({ profile, total, legs = null, from = 0, to = total,
     const k = Math.max(1, Math.ceil(len / STEP_M)), dx = len / k;
     for (let j = 0; j < k; j++) {
       const m0 = s.a + j * dx;
-      const slope = (elevM(m0 + dx) - elevM(m0)) / dx;
+      // A leg with no mapped trail (f < 1) is a straight line, not a path:
+      // its slope is not a walked grade, so it is timed on distance alone at
+      // the off-path rate (flat Tobler × OFF_PATH).
+      const slope = s.f < 1 ? 0 : (elevM(m0 + dx) - elevM(m0)) / dx;
       res.hours += dx / 1000 / (toblerKmh(slope) * pf * s.f);
     }
   }
@@ -274,7 +294,7 @@ const halves = (h) => {
  * an hour in 10-minute steps ("40–50 min"). Never a zero-width range.
  */
 export function formatHoursRange(lo, hi) {
-  if (!(hi > 0)) return "";
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || !(hi > 0) || hi > MAX_DAY_HOURS * 8) return "";
   if (hi <= 1) {
     const a = Math.max(10, Math.floor((lo * 60) / 10) * 10);
     let b = Math.ceil((hi * 60) / 10) * 10;
@@ -310,7 +330,7 @@ export function cumulativeRound(values, step = 10) {
 }
 
 /** The quiet note behind every estimate (kept in one place so web copy stays consistent). */
-export const ESTIMATE_NOTE = "Map figures run short: routed miles measured about 7% under GPS tracks, and 3DEP climb about 7% low overall (some days 25%). Times are moving time at your pace from Tobler’s hiking function, breaks not included; legs with no mapped trail are timed slower.";
+export const ESTIMATE_NOTE = "Map figures run short: routed miles measured about 7% under GPS tracks, and 3DEP climb about 7% low overall (some days 25%). Times are moving time at your pace from Tobler’s hiking function, breaks not included; legs with no mapped trail are timed slower, on distance alone.";
 
 // ---------------------------------------------------------------------------
 // A trip's days
@@ -330,10 +350,14 @@ function dayResult({ date, loc, parts, rest = false }) {
   // parts: [{ hours, walkedM, offPathM, skippedM, profiled, climb }]
   const walked = parts.filter((p) => p.walkedM > 0);
   const pending = walked.some((p) => !p.profiled);
-  const hours = walked.reduce((a, p) => a + p.hours, 0);
+  let hours = walked.reduce((a, p) => a + p.hours, 0);
+  // An untrustworthy figure (non-finite or absurd) is withheld, not shown.
+  const unreliable = !pending && !(Number.isFinite(hours) && hours >= 0 && hours <= MAX_DAY_HOURS);
+  if (unreliable) hours = 0;
   const [lo, hi] = timeRange(hours);
+  const hide = pending || unreliable;
   const out = {
-    rest, date: date || null, loc: loc || null, pending, hours: pending ? 0 : hours, lo: pending ? 0 : lo, hi: pending ? 0 : hi,
+    rest, date: date || null, loc: loc || null, pending, unreliable, hours: hide ? 0 : hours, lo: hide ? 0 : lo, hi: hide ? 0 : hi,
     walkedM: walked.reduce((a, p) => a + p.walkedM, 0),
     offPathM: walked.reduce((a, p) => a + p.offPathM, 0),
     skippedM: parts.reduce((a, p) => a + p.skippedM, 0),
@@ -393,7 +417,7 @@ export function tripEstimates(trip, { plan = null, pace = DEFAULT_PACE } = {}) {
   const [lo, hi] = timeRange(hours);
   return {
     days,
-    total: { hours, lo, hi, pending: walked.some((d) => d.pending) },
+    total: { hours, lo, hi, pending: walked.some((d) => d.pending), unreliable: walked.some((d) => d.unreliable) },
     timeZone: first ? usTimeZone(first[0], first[1]) : null,
   };
 }
