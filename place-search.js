@@ -201,7 +201,7 @@ export function editDistance(a, b, max) {
 
 /** Typos allowed for a query of this length (0 = no fuzzy matching). */
 function maxTypos(len) {
-  if (len < 4) return 0;
+  if (len < 5) return 0;      // "maze" is one letter from "mace" and "maps"
   return len <= 7 ? 1 : 2;
 }
 
@@ -428,6 +428,25 @@ export function otherRegionIndexes(sources, regions, dev = new Map()) {
       return info && typeof info.url === "string"
         ? [{ regionId: r.id, regionName: r.name || r.id, info }] : [];
     });
+}
+
+/**
+ * The region whose map should open for a place found in another region:
+ * among `candidates` (catalog area regions) the smallest one whose bounds
+ * contain the point. Overlapping regions (Maze and Needles share Chesler
+ * Park's neighbourhood) otherwise show whichever index was merged first.
+ * Falls back to the first candidate whose index held it, or null.
+ */
+export function regionForPoint(lon, lat, candidates, fallbackId = "") {
+  let best = null;
+  let bestArea = Infinity;
+  for (const r of candidates || []) {
+    const b = r.bounds;
+    if (!b || lon < b.west || lon > b.east || lat < b.south || lat > b.north) continue;
+    const area = (b.east - b.west) * (b.north - b.south);
+    if (area < bestArea) { best = r; bestArea = area; }
+  }
+  return best || (candidates || []).find((r) => r.id === fallbackId) || null;
 }
 
 /** Fetch + decode one index. Returns null on any failure (search degrades quietly). */

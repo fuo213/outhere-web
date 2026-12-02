@@ -14,7 +14,7 @@ import { map } from "./app.js"; // circular with app.js; only used at runtime
 import { findRegionById, getActiveRegion, getCatalogRegions, switchRegion } from "./region-picker.js";
 import {
   describeEntry, describeText, highlightRanges, indexesForRegion, loadPlaceIndex,
-  mergeEntries, otherRegionIndexes, parseDevPlaces, search, zoomFor,
+  mergeEntries, otherRegionIndexes, parseDevPlaces, regionForPoint, search, zoomFor,
 } from "./place-search.js";
 
 const DEV_PLACES = parseDevPlaces(location.search, location.href, location.hostname);
@@ -126,6 +126,13 @@ async function ensureOthersLoaded() {
   render();
 }
 
+/** The catalog region to open for a result from another region. */
+function regionOfOther(e) {
+  const ids = new Set(otherRegionIndexes(sources, getCatalogRegions(), DEV_PLACES).map((x) => x.regionId));
+  const candidates = getCatalogRegions().filter((r) => ids.has(r.id));
+  return regionForPoint(e.lon, e.lat, candidates, e.regionId);
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
@@ -149,7 +156,8 @@ function buildOption(e, i, query) {
   li.setAttribute("role", "option");
   li.setAttribute("aria-selected", i === activeIdx ? "true" : "false");
   li.dataset.index = String(i);
-  const fallback = PARK_LIKE.has(e.kind) && !resultsOther ? "" : e.regionName;
+  const otherName = resultsOther ? (regionOfOther(e)?.name || e.regionName) : "";
+  const fallback = PARK_LIKE.has(e.kind) && !resultsOther ? "" : (otherName || e.regionName);
   li.setAttribute("aria-label", describeText(e, { fallbackPlace: fallback }));
 
   const name = document.createElement("span");
@@ -159,7 +167,7 @@ function buildOption(e, i, query) {
   const d = describeEntry(e, { fallbackPlace: fallback });
   // Another region's result always names that region (the area alone, "Zion
   // National Park", would not say which map to open).
-  if (resultsOther && e.area && e.regionName && !e.area.includes(e.regionName)) d.where = `${e.area} · ${e.regionName}`;
+  if (resultsOther && e.area && otherName && !e.area.includes(otherName)) d.where = `${e.area} · ${otherName}`;
   const meta = document.createElement("span");
   meta.className = "place-opt-meta";
   meta.append(d.kind);
@@ -201,27 +209,39 @@ function render() {
     els.input.removeAttribute("aria-activedescendant");
     return;
   }
-  results = search(entries, query, { limit: MAX_RESULTS });
+  // A real match in the active region wins. With none, other regions are
+  // asked before settling for a near-miss here: "Maze" in Zion should offer
+  // the Maze, not Maestro Trail.
+  results = search(entries, query, { limit: MAX_RESULTS, fuzzy: false });
   resultsOther = false;
-  activeIdx = results.length ? 0 : -1;
   if (!results.length) {
     const region = getActiveRegion()?.name;
     const none = `No place called “${query.trim()}”${region ? ` in ${region}` : ""}.`;
+    const hint = `${none} Try a trail, peak, creek or park name.`;
     ensureOthersLoaded();
+    const near = search(entries, query, { limit: MAX_RESULTS });
     if (othersState === "loading") {
-      els.empty.textContent = `${none} Looking in other regions…`;
-    } else if (othersState === "ready") {
-      results = search(others, query, { limit: MAX_RESULTS });
-      resultsOther = results.length > 0;
-      activeIdx = results.length ? 0 : -1;
-      els.empty.textContent = results.length
-        ? `${none} Found in other regions:`
-        : `${none} Try a trail, peak, creek or park name.`;
+      results = near;
+      els.empty.textContent = near.length ? "" : `${none} Looking in other regions…`;
     } else {
-      els.empty.textContent = `${none} Try a trail, peak, creek or park name.`;
+      const there = othersState === "ready" ? search(others, query, { limit: MAX_RESULTS, fuzzy: false }) : [];
+      if (there.length) {
+        results = there;
+        resultsOther = true;
+        els.empty.textContent = `${none} Found in other regions:`;
+      } else if (near.length) {
+        results = near;
+        els.empty.textContent = "";
+      } else {
+        const farNear = othersState === "ready" ? search(others, query, { limit: MAX_RESULTS }) : [];
+        results = farNear;
+        resultsOther = farNear.length > 0;
+        els.empty.textContent = farNear.length ? `${none} Closest in other regions:` : hint;
+      }
     }
-    els.empty.hidden = false;
+    els.empty.hidden = !els.empty.textContent;
   }
+  activeIdx = results.length ? 0 : -1;
   results.forEach((e, i) => els.list.append(buildOption(e, i, query)));
   syncActive();
 }
@@ -284,7 +304,7 @@ function choose(i) {
   if (resultsOther && e.regionId !== getActiveRegion()?.id) {
     // Same switch as the region picker (trip home region follows), but no
     // fly to the region's centre: we fly to the place itself.
-    const region = findRegionById(e.regionId);
+    const region = regionOfOther(e) || findRegionById(e.regionId);
     if (region) switchRegion(region, { fly: false });
   }
   dropPin(e);

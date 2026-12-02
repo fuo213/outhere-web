@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import {
   normalize, normalizeWithMap, decodeIndex, mergeEntries, search, highlightRanges,
   describeEntry, describeText, zoomFor, indexesForRegion, parseDevPlaces, loadPlaceIndex,
-  editDistance, collapseDuplicates, queryForMatching, otherRegionIndexes,
+  editDistance, collapseDuplicates, queryForMatching, otherRegionIndexes, regionForPoint,
 } from "../../place-search.js";
 
 let n = 0;
@@ -278,8 +278,9 @@ test("typo fallback stays out of the way: no fuzzy when there are good matches, 
   // 'canyon' has word-start matches; the accented near-miss must not join
   assert.deepEqual(names(search(E, "canyon")), ["Hidden Canyon", "Zion Canyon Scenic Drive"]);
   assert.deepEqual(search(E, "zzz"), []);
-  assert.equal(search(E, "xion")[0].name, "Zion National Park", "one letter off a 4-letter name still finds it");
-  assert.deepEqual(search(E, "xyon"), [], "two letters off a 4-letter name does not");
+  assert.deepEqual(search(E, "xion"), [], "no fuzzy under 5 letters (maze is one letter from mace)");
+  assert.equal(search(E, "zioon")[0].name, "Zion National Park");
+  assert.deepEqual(search(E, "zyoon"), [], "two letters off a 5-letter name does not");
   assert.deepEqual(search(E, "angles landing xyz"), []);
   assert.deepEqual(search(E, "ang", { fuzzy: true }).map((e) => e.name), ["Angels Landing"]);
   assert.deepEqual(search(E, "angles", { fuzzy: false }), []);
@@ -296,6 +297,19 @@ test("typo fallback is fast on a state-sized index", () => {
   for (let i = 0; i < 20; i++) search(big, "Angles Landing");
   assert.ok((performance.now() - t) / 20 < 25, "fuzzy search under 25 ms on 6000 names");
   assert.equal(search(big, "Angles Landing")[0].name, "Angels Landing");
+});
+
+test("regionForPoint picks the smallest region containing the point", () => {
+  const b = (w, s, e, n) => ({ west: w, south: s, east: e, north: n });
+  const regs = [
+    { id: "maze", bounds: b(-110.5, 37.9, -109.8, 38.5) },
+    { id: "needles", bounds: b(-110.0, 38.0, -109.6, 38.3) },
+    { id: "zion", bounds: b(-113.3, 37.1, -112.8, 37.5) },
+  ];
+  assert.equal(regionForPoint(-109.85, 38.1, regs, "maze").id, "needles");
+  assert.equal(regionForPoint(-110.2, 38.2, regs).id, "maze");
+  assert.equal(regionForPoint(-100, 30, regs, "zion").id, "zion", "falls back to the index's region");
+  assert.equal(regionForPoint(-100, 30, regs), null);
 });
 
 test("otherRegionIndexes lists indexed area regions not already searched", () => {
