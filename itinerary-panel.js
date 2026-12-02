@@ -18,7 +18,7 @@
  *   that day into view without echoing it back.
  */
 
-import { buildItinerary, drawProfile, drawEmpty, captionFor, profileX, profileFrame, lineSpotAtMile, profileMileAtM, fmt } from "./itinerary-profile.js";
+import { buildItinerary, drawProfile, drawEmpty, captionFor, profileX, profileFrame, lineSpotAtMile, profileMileAtM, pressEndAction, fmt } from "./itinerary-profile.js";
 
 export const ACTIVE_DAY_EVENT = "booot:active-day";
 const FAILED_AFTER_MS = 20000; // elevation that hasn't arrived by now isn't coming
@@ -402,6 +402,7 @@ function initScrub(figure) {
     const grab = e.target.closest(".camp-grab");
     down = { id: grab?.dataset.id || null, x0: e.clientX, y0: e.clientY, moved: false, range: false, held: false, m0: null, targets: null, timer: 0, pointerId: e.pointerId, pointerType: e.pointerType, el };
     try { el.setPointerCapture(e.pointerId); } catch { /* not capturable: fine */ }
+    last = null;
     S.pressing = true;
     figure.classList.add("is-pressing");
     if (!grab && e.pointerType === "touch") {
@@ -472,6 +473,23 @@ function initScrub(figure) {
   };
   figure.addEventListener("pointerup", (e) => finish(e, false));
   figure.addEventListener("pointercancel", (e) => finish(e, true));
+  /**
+   * The pointer went away without a pointerup (released outside the window,
+   * the macOS ctrl-click menu, a tab switch, a lost capture). Don't leave
+   * S.pressing stuck (it blocks every repaint): end the press the way a
+   * release would if a move is under way and the pointer's last position is
+   * known, else cancel cleanly. Either path clears S.pressing and runs the
+   * pending paint.
+   */
+  const endStuckPress = () => {
+    if (!down) return;
+    if (pressEndAction(down, last) === "commit") finish({ pointerId: down.pointerId, clientX: last.clientX, clientY: last.clientY }, false);
+    else cancelDrag();
+  };
+  window.addEventListener("pointercancel", (e) => finish(e, true));
+  window.addEventListener("blur", endStuckPress);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) endStuckPress(); });
+  window.addEventListener("contextmenu", endStuckPress, true);
   // Capture can be lost without the user letting go (the drawing replaced
   // under the pointer). That is not a cancel: the release still commits, even
   // if it lands outside the profile.

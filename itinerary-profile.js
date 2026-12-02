@@ -205,6 +205,19 @@ export function buildItinerary(trip) {
 // Reading the drawing back: a pixel on the profile is a metre of the line
 // ---------------------------------------------------------------------------
 
+/**
+ * How to end a profile press that lost its pointer (no pointerup: blur, tab
+ * switch, context menu). "commit" when a drag or selection is under way and
+ * the pointer's last position is known (`last` = {clientX, clientY}, set by
+ * the move frames), so the release would have landed there; otherwise
+ * "cancel" (an unmoved press must not count as a tap).
+ */
+export function pressEndAction(down, last) {
+  if (!down || !down.moved) return "cancel";
+  const known = last && Number.isFinite(last.clientX) && Number.isFinite(last.clientY);
+  return known ? "commit" : "cancel";
+}
+
 /** Horizontal layout shared by drawProfile and the pointer code. */
 export function profileX(m, W) {
   const L = 6, Rr = W < 420 ? 8 : 12, plotW = W - L - Rr;

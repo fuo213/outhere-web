@@ -328,3 +328,14 @@ test("linked out-and-back: a start joined mid-leg moves the finish too and stays
   near(ix.total, 2 * (500 + km(2.6)), 10);
   sameSpots(spots, trip);
 });
+
+import { pressEndAction } from "../itinerary-profile.js";
+test("a press that lost its pointer: commit only a move in progress with a known position", () => {
+  const at = { clientX: 120, clientY: 40 };
+  assert.equal(pressEndAction({ moved: true, id: "c1" }, at), "commit");
+  assert.equal(pressEndAction({ moved: true, range: true }, at), "commit");
+  assert.equal(pressEndAction({ moved: true, id: "c1" }, null), "cancel", "position unknown");
+  assert.equal(pressEndAction({ moved: true }, { clientX: NaN, clientY: 1 }), "cancel");
+  assert.equal(pressEndAction({ moved: false, id: "c1" }, at), "cancel", "an unmoved press is not a tap");
+  assert.equal(pressEndAction(null, at), "cancel");
+});
