@@ -492,7 +492,7 @@ function onLineClick(e) {
     if (L) { closeLineMenu(); clearSelection(); startRedraw(L.startM); return; }
   }
   // The start ring opens the start's menu (Move start).
-  const ring = map.getLayer("trip-chart-rings") ? map.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["trip-chart-rings"] }).find((f) => f.properties.ring === "start") : null;
+  const ring = map.getLayer("trip-chart-rings") ? map.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["trip-chart-rings"] }).find((f) => f.properties.ring === "start" || isLineStart(f.geometry.coordinates)) : null;
   if (ring) { clearSelection(); openStartMenu(); return; }
   // Stops and day numerals have their own clicks.
   const pointLayers = ["trip-chart-points", "trip-chart-points-minor", "trip-chart-days", "trip-gap-pins"].filter((id) => map.getLayer(id));
@@ -646,6 +646,12 @@ export const isSelectingMore = () => selectMore;
 let startMove = null; // { trip, route, anchor, token, previewAt }
 const MS_SRC = "line-move-start", MS_LINE = "line-move-start-line", MS_DOT = "line-move-start-dot";
 const ON_LINE_PX = 10; // a click this close to the line starts the line there
+
+/** An out-and-back or a loop ends where it starts: its one ring (drawn as the end) is the start too. */
+function isLineStart(c) {
+  const route = selRoute();
+  return !!route && Array.isArray(c) && hav(c, route.geometry.coordinates[0]) < 5;
+}
 
 function openStartMenu() {
   closeLineMenu();
