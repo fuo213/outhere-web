@@ -388,3 +388,35 @@ body.is-dragging-feature .itin-day-empty {
 .itin-scrub-num, .itin-scrub-ft { font-family: var(--font-data); }
 .itin-scrub-add { margin-top: var(--space-1); }
 @media (pointer: coarse) { .itin-scrub-add { min-height: var(--space-10); } }
+
+/* A stretch of the line selected by dragging on the profile (or on the map):
+   a rust-tinted band with rust edges, and a small action box over it. */
+.itin-range {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--accent-tint);
+  border-left: 1.5px solid var(--accent);
+  border-right: 1.5px solid var(--accent);
+}
+.itin-profile.is-selecting .itin-profile-art { cursor: col-resize; }
+.itin-range-box {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
+  white-space: nowrap;
+  font: var(--weight-regular) var(--text-sm)/1.25 var(--font-ui);
+  color: var(--text);
+}
+.itin-range-row { display: flex; align-items: center; gap: var(--space-2); }
+.itin-range-box .seg__btn { height: 26px; padding: 0 var(--space-2); }
+.itin-range-del { color: var(--danger); }
+@media (pointer: coarse) { .itin-range-box .seg__btn, .itin-range-del { min-height: var(--space-10); } }

@@ -40,7 +40,7 @@ import { isLineTrip, syncLineTrip, displayTrip, convertTypedVertices, canConvert
 import { moveStopAlong } from "./line-edit.js";
 import { renderLineDays } from "./line-panel.js"; // circular; only used at runtime
 import { initStops, closeStopMenu, addCampAtM, moveStopAlongLine, openStopMenu } from "./stops.js"; // circular; only used at runtime
-import { initRouteEdit, closeLineMenu, snapshot, showToast } from "./route-edit.js"; // circular; only used at runtime
+import { initRouteEdit, closeLineMenu, snapshot, showToast, getLineSelection, selectLineRanges, selectionAction, lineAnchorsM, selectionDeleteNote, LINE_SELECTION_EVENT } from "./route-edit.js"; // circular; only used at runtime
 
 // ---------------------------------------------------------------------------
 // Trip state manager
@@ -1870,6 +1870,13 @@ export function initTripPanel() {
     onPreviewCamp: (id, m) => previewCampAt(id, m),
     onCancelPreview: () => cancelCampPreview(),
     onOpenStop: (id) => { frameFeature(id); openStopMenu(id); },
+    // A stretch of the line selected on the profile (shared with the map's selection).
+    getSelection: () => getLineSelection(),
+    onSelectRange: (ranges, opts) => selectLineRanges(ranges, opts),
+    onRangeAction: (act, kind) => selectionAction(act, kind),
+    getAnchorsM: () => lineAnchorsM(),
+    deleteNote: () => selectionDeleteNote(),
+    selectionEvent: LINE_SELECTION_EVENT,
   });
   // Drawing a route: collapse the profile to a strip so the map leads.
   const toolbarEl = document.getElementById("planningToolbar");

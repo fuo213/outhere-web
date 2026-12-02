@@ -18,7 +18,7 @@
  *   that day into view without echoing it back.
  */
 
-import { buildItinerary, drawProfile, drawEmpty, captionFor, profileX, profileFrame, lineSpotAtMile, fmt } from "./itinerary-profile.js";
+import { buildItinerary, drawProfile, drawEmpty, captionFor, profileX, profileFrame, lineSpotAtMile, profileMileAtM, fmt } from "./itinerary-profile.js";
 
 export const ACTIVE_DAY_EVENT = "booot:active-day";
 const FAILED_AFTER_MS = 20000; // elevation that hasn't arrived by now isn't coming
@@ -44,10 +44,20 @@ const S = {
   drag: null, // { id, m, view } a camp being dragged: view = the preview model drawn meanwhile
   paintedHeight: 0,
   onAddCamp: null, onMoveCamp: null, onOpenStop: null, onPreviewCamp: null, onCancelPreview: null,
+  range: null, // [m0, m1] a stretch being dragged out on the profile (metres of the line)
+  pressing: false, paintPending: false, // a full repaint waits while the pointer is down
+  rangeNote: "", rangeNoteKey: "",
+  getSelection: null, onSelectRange: null, onRangeAction: null, getAnchorsM: null, deleteNote: null,
 };
 
 /** Wire the figure + scroll container once (trip-panel.js initTripPanel). */
-export function initItineraryPanel({ figure, scroll, tail, onDrawRoute, onRetryElevation, onAddCamp, onMoveCamp, onOpenStop, onPreviewCamp, onCancelPreview }) {
+export function initItineraryPanel({
+  figure, scroll, tail, onDrawRoute, onRetryElevation, onAddCamp, onMoveCamp, onOpenStop, onPreviewCamp, onCancelPreview,
+  getSelection, onSelectRange, onRangeAction, getAnchorsM, deleteNote, selectionEvent,
+}) {
+  Object.assign(S, { getSelection, onSelectRange, onRangeAction, getAnchorsM, deleteNote });
+  // The line's selection changed (map or profile): redraw the band and box.
+  if (selectionEvent) window.addEventListener(selectionEvent, (e) => { if (e.detail?.source !== "live") { S.rangeNoteKey = ""; paintScrub(); } });
   S.onPreviewCamp = onPreviewCamp;
   S.onCancelPreview = onCancelPreview;
   S.onAddCamp = onAddCamp;
@@ -76,6 +86,12 @@ export function initItineraryPanel({ figure, scroll, tail, onDrawRoute, onRetryE
 
   figure.addEventListener("click", (e) => {
     if (e.target.closest("[data-action='add-camp']")) { addCampFromScrub(); return; }
+    const ra = e.target.closest("[data-range-act]");
+    if (ra) {
+      const kind = ra.dataset.kind ? (ra.getAttribute("aria-pressed") === "true" ? null : ra.dataset.kind) : null;
+      S.onRangeAction?.(ra.dataset.rangeAct, kind);
+      return;
+    }
     if (e.target.closest("[data-action='draw-route']")) { S.onDrawRoute?.(); return; }
     if (e.target.closest("[data-action='retry-elevation']")) { retryFailed(); return; }
     const hit = e.target.closest(".day-hit");
@@ -175,6 +191,9 @@ function profileHeight(narrow) {
 function paint() {
   const fig = S.fig, m = S.model;
   if (!fig || !m) return;
+  // Never replace the drawing while the pointer is down on it: that drops
+  // pointer capture mid-drag (the camp snapped back, the drop was lost).
+  if (S.pressing) { S.paintPending = true; return; }
   const cs = getComputedStyle(fig);
   const W = Math.floor(fig.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
   S.paintedW = fig.clientWidth;
@@ -213,9 +232,13 @@ function paint() {
 
 // ---------------------------------------------------------------------------
 // Reading and editing along the profile (1.2 line trips)
-//   hover / tap / drag   a cursor with the mile and elevation under it
-//   tap (or click)       pins it, with "Add a camp here"
+//   hover / tap          a cursor with the mile and elevation under it
+//   click (or tap)       pins it, with "Add a camp here"
 //   drag a camp          moves it along the line (one undo step)
+//   drag on the drawing  selects an exact stretch of the line, shared with the
+//                        map's selection, with a small action box. Mouse and
+//                        pen: press and drag. Touch: hold still a moment, then
+//                        drag (a quick drag keeps reading the profile).
 // The day under the pointer says which pass of an out-and-back is meant.
 // ---------------------------------------------------------------------------
 
@@ -224,6 +247,9 @@ const lineMode = () => !!(S.model?.line && S.model.mode === "days" && !S.compact
 /** The model on the page: a dragged camp's preview, else the trip's. */
 const drawn = () => S.drag?.view || S.model;
 const SNAP_PX = 10; // an echo (the line passing a camp's spot again) pulls the pointer this far
+const RANGE_SNAP_PX = 6; // a range end pulls onto a camp, a section boundary or a line end this far
+const MOVE_PX = 4; // movement that turns a press into a drag
+const HOLD_MS = 400; // touch: hold this long, then drag, to select a stretch
 
 /**
  * The spot on the line under a pointer event, from its x on the drawing.
@@ -251,6 +277,38 @@ function spotAt(e) {
   return { ...spot, echo, x: geo.X(mi), W: rect.width };
 }
 
+/** Where a range end can snap, in px on the drawing: section boundaries, line ends and camps. */
+function rangeTargets() {
+  const el = art();
+  if (!el || !S.model) return [];
+  const geo = profileX(S.model, el.getBoundingClientRect().width);
+  const out = [];
+  for (const m of S.getAnchorsM?.() || []) {
+    const mi = profileMileAtM(S.model, m);
+    if (mi != null) out.push({ m, x: geo.X(mi) });
+  }
+  for (const d of S.model.days) for (const st of d.stops) {
+    if (st.kind !== "camp") continue;
+    const sp = lineSpotAtMile(S.model, st.mi);
+    if (sp) out.push({ m: sp.m, x: geo.X(st.mi) });
+  }
+  return out;
+}
+
+/** The metre a range end takes under the pointer: a target within RANGE_SNAP_PX, else the line there. */
+function rangeEndAt(clientX, targets) {
+  const el = art();
+  if (!el || !S.model) return null;
+  const rect = el.getBoundingClientRect();
+  const geo = profileX(S.model, rect.width);
+  const px = clientX - rect.left;
+  let best = null;
+  for (const t of targets) { const d = Math.abs(t.x - px); if (d <= RANGE_SNAP_PX && (!best || d < best.d)) best = { m: t.m, d }; }
+  if (best) return best.m;
+  const sp = lineSpotAtMile(S.model, Math.max(0, Math.min(S.model.total, geo.mi(px))));
+  return sp ? sp.m : null;
+}
+
 /** Repaint only the drawing (keeps the .itin-profile-art element, so pointer capture holds). */
 function paintArt(model) {
   const el = art();
@@ -263,17 +321,36 @@ function paintArt(model) {
 }
 
 function initScrub(figure) {
-  let down = null; // { id|null, x0, y0, moved, pointerId, el }
+  let down = null; // { id|null, x0, y0, moved, range, held, m0, targets, timer, pointerId, pointerType, el }
   let raf = 0, last = null;
   const clearSel = () => { const sel = window.getSelection?.(); if (sel && !sel.isCollapsed) sel.removeAllRanges(); };
 
+  /** The press becomes a range selection (anchored where it started). */
+  const startRange = () => {
+    down.range = true;
+    down.targets = rangeTargets();
+    down.m0 = rangeEndAt(down.x0, down.targets);
+    S.scrub = null;
+    S.range = down.m0 == null ? null : [down.m0, down.m0];
+    figure.classList.add("is-selecting");
+    paintScrub();
+  };
+
   // One frame per pointer burst: the dragged camp follows the pointer along
-  // the line, the days re-split and the map moves the tent; the trip itself
-  // only changes on release (one undo step).
+  // the line (the days re-split and the map moves the tent), or the selected
+  // stretch grows; the trip itself only changes on release (one undo step).
   const frame = () => {
     raf = 0;
     const e = last;
     if (!e || !down) return;
+    if (down.range) {
+      const m1 = rangeEndAt(e.clientX, down.targets);
+      if (m1 == null || down.m0 == null) return;
+      S.range = [Math.min(down.m0, m1), Math.max(down.m0, m1)];
+      if (S.range[1] - S.range[0] > 1) S.onSelectRange?.([S.range], { live: true });
+      paintScrub();
+      return;
+    }
     const sp = spotAt(e);
     if (!sp) return;
     if (down.id) {
@@ -296,21 +373,26 @@ function initScrub(figure) {
     if (!lineMode()) return;
     if (down) {
       if (e.pointerId !== down.pointerId) return;
-      if (Math.hypot(e.clientX - down.x0, e.clientY - down.y0) > 4) down.moved = true;
-      if (!down.moved && down.id) return;
+      if (!down.moved && Math.hypot(e.clientX - down.x0, e.clientY - down.y0) > MOVE_PX) {
+        down.moved = true;
+        clearTimeout(down.timer);
+        // Mouse / pen: a drag on the drawing selects. Touch: only after a hold.
+        if (!down.id && !down.range && down.pointerType !== "touch") startRange();
+      }
+      if (!down.moved && !down.range) return;
       e.preventDefault();
       schedule(e);
       return;
     }
     if (e.pointerType === "mouse" && !S.scrub?.pinned) {
-      const sp = e.target.closest(".itin-profile-art") && !e.target.closest(".itin-scrub-box") ? spotAt(e) : null;
+      const sp = e.target.closest(".itin-profile-art") && !e.target.closest(".itin-scrub-box, .itin-range-box") ? spotAt(e) : null;
       S.scrub = sp ? { mi: sp.mi, pinned: false, dragId: null, echo: sp.echo } : null;
       paintScrub();
     }
   });
   figure.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !down && S.scrub && !S.scrub.pinned) { S.scrub = null; paintScrub(); } });
   figure.addEventListener("pointerdown", (e) => {
-    if (!lineMode() || e.button > 0 || e.target.closest(".itin-scrub-box")) return;
+    if (!lineMode() || e.button > 0 || e.target.closest(".itin-scrub-box, .itin-range-box")) return;
     const el = e.target.closest(".itin-profile-art");
     if (!el) return;
     // Pressing the drawing never starts a text selection (that was the
@@ -318,23 +400,38 @@ function initScrub(figure) {
     e.preventDefault();
     clearSel();
     const grab = e.target.closest(".camp-grab");
-    down = { id: grab?.dataset.id || null, x0: e.clientX, y0: e.clientY, moved: false, pointerId: e.pointerId, el };
+    down = { id: grab?.dataset.id || null, x0: e.clientX, y0: e.clientY, moved: false, range: false, held: false, m0: null, targets: null, timer: 0, pointerId: e.pointerId, pointerType: e.pointerType, el };
     try { el.setPointerCapture(e.pointerId); } catch { /* not capturable: fine */ }
+    S.pressing = true;
     figure.classList.add("is-pressing");
-    if (!grab) { const sp = spotAt(e); if (sp) { S.scrub = { mi: sp.mi, pinned: true, dragId: null, echo: sp.echo }; paintScrub(); } }
+    if (!grab && e.pointerType === "touch") {
+      // Touch: the cursor shows under the finger at once; holding still starts a selection.
+      const sp = spotAt(e);
+      if (sp) { S.scrub = { mi: sp.mi, pinned: true, dragId: null, echo: sp.echo }; paintScrub(); }
+      const d = down;
+      d.timer = setTimeout(() => { if (down === d && !d.moved) { d.held = true; startRange(); } }, HOLD_MS);
+    }
   });
   const release = () => {
-    figure.classList.remove("is-pressing", "is-dragging-camp");
+    figure.classList.remove("is-pressing", "is-dragging-camp", "is-selecting");
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    clearTimeout(down?.timer);
     try { down?.el.releasePointerCapture(down.pointerId); } catch { /* already released */ }
+    S.pressing = false;
+    // A repaint asked for while the pointer was down (it would have replaced
+    // the drawing under the pointer and lost the drag) happens now.
+    if (S.paintPending) { S.paintPending = false; paint(); }
   };
-  /** Esc or pointercancel mid-drag: the camp goes back, nothing is saved. */
+  /** Esc or pointercancel mid-drag: the camp goes back (or the selection goes), nothing is saved. */
   const cancelDrag = () => {
     const wasPreview = !!S.drag?.view;
+    const wasRange = !!down?.range;
     release();
     down = null;
     S.drag = null;
     S.scrub = null;
+    S.range = null;
+    if (wasRange) S.onSelectRange?.(null);
     if (wasPreview) S.onCancelPreview?.(); else paintScrub();
     paint();
   };
@@ -345,8 +442,22 @@ function initScrub(figure) {
     release();
     down = null;
     clearSel();
-    // A tap on the drawing (pointer capture swallows the click) still goes to that day.
-    if (!d.id && !d.moved) { const sp = spotAt(e); if (sp) scrollToDay(sp.day.i, "panel", { frame: true }); return; }
+    if (d.range) {
+      // The stretch is selected: the map highlights it, the action box opens.
+      const r = S.range;
+      S.range = null;
+      S.onSelectRange?.(r && r[1] - r[0] > 1 ? [r] : null);
+      paintScrub();
+      return;
+    }
+    if (!d.id && !d.moved) {
+      // A click on the drawing lets go of a selection; else it pins the spot
+      // and (pointer capture swallows the click) goes to that day.
+      if (S.getSelection?.()) { S.onSelectRange?.(null); S.scrub = null; paintScrub(); return; }
+      const sp = spotAt(e);
+      if (sp) { S.scrub = { mi: sp.mi, pinned: true, dragId: null, echo: sp.echo }; paintScrub(); scrollToDay(sp.day.i, "panel", { frame: true }); }
+      return;
+    }
     if (d.id) {
       if (!d.moved) { S.scrub = null; paintScrub(); S.onOpenStop?.(d.id); return; } // a tap on a camp opens it
       // Commit where the preview is (the last frame), or where the pointer let go.
@@ -361,29 +472,34 @@ function initScrub(figure) {
   };
   figure.addEventListener("pointerup", (e) => finish(e, false));
   figure.addEventListener("pointercancel", (e) => finish(e, true));
-  figure.addEventListener("lostpointercapture", (e) => { if (down && e.pointerId === down.pointerId && down.id && down.moved) cancelDrag(); });
+  // Capture can be lost without the user letting go (the drawing replaced
+  // under the pointer). That is not a cancel: the release still commits, even
+  // if it lands outside the profile.
+  window.addEventListener("pointerup", (e) => finish(e, false));
   // Belt and braces: nothing on the profile starts a selection or a native drag.
   figure.addEventListener("selectstart", (e) => { if (e.target.closest?.(".itin-profile-art") || down) e.preventDefault(); });
   figure.addEventListener("dragstart", (e) => { if (e.target.closest?.(".itin-profile-art")) e.preventDefault(); });
   // Esc cancels a drag, or lets go of a pinned spot; a press outside the profile lets go too.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
-    if (down?.id && down.moved) { e.preventDefault(); e.stopPropagation(); cancelDrag(); return; }
+    if ((down?.id && down.moved) || down?.range) { e.preventDefault(); e.stopPropagation(); cancelDrag(); return; }
     if (S.scrub && !down) { S.scrub = null; paintScrub(); }
   }, true);
   document.addEventListener("pointerdown", (e) => { if (S.scrub?.pinned && !figure.contains(e.target)) { S.scrub = null; paintScrub(); } });
 }
 
 /**
- * Draw the cursor and its readout box from S.scrub (also after every repaint).
- * The box is small and sits at the spot on the line (above it when there is
- * room, else below), always inside the drawing.
+ * Draw the cursor and its readout box from S.scrub, and the selected stretch
+ * (band + action box), also after every repaint. The readout is small and sits
+ * at the spot on the line (above it when there is room, else below), always
+ * inside the drawing.
  */
 function paintScrub() {
   const el = art();
-  el?.querySelector(".itin-scrub")?.remove();
-  el?.querySelector(".itin-scrub-box")?.remove();
-  if (!el || !S.scrub || !lineMode()) return;
+  el?.querySelectorAll(".itin-scrub, .itin-scrub-box, .itin-range, .itin-range-box").forEach((n) => n.remove());
+  if (!el || !lineMode()) return;
+  paintRange(el);
+  if (!S.scrub) return;
   const model = drawn();
   const W = el.getBoundingClientRect().width;
   const H = el.querySelector("svg")?.getBoundingClientRect().height || S.paintedHeight || 200;
@@ -422,6 +538,54 @@ function paintScrub() {
   if (top < pad) top = Math.min(H - bh - pad, y + gap + (dragging ? 14 : 0));
   box.style.left = `${left.toFixed(1)}px`;
   box.style.top = `${Math.max(pad, top).toFixed(1)}px`;
+}
+
+/**
+ * The selected stretch on the drawing: a band per range, and (once a range
+ * dragged on the profile is let go) a small action box over it: the miles,
+ * Not hiked (Boat / Shuttle / Drive) and Delete, with who a delete would take
+ * off the route. Esc or a click on the drawing lets go.
+ */
+function paintRange(el) {
+  if (S.drag) return;
+  const live = !!S.range;
+  const sel = live ? { ranges: [S.range] } : S.getSelection?.();
+  if (!sel?.ranges?.length) return;
+  const W = el.getBoundingClientRect().width;
+  const H = el.querySelector("svg")?.getBoundingClientRect().height || S.paintedHeight || 200;
+  const geo = profileX(S.model, W);
+  const fr = profileFrame(S.model, W, { height: S.paintedHeight || H });
+  let lo = Infinity, hi = -Infinity, bands = "";
+  for (const [a, b] of sel.ranges) {
+    const ma = profileMileAtM(S.model, a), mb = profileMileAtM(S.model, b);
+    if (ma == null || mb == null) continue;
+    const x0 = geo.X(ma), x1 = geo.X(mb);
+    lo = Math.min(lo, x0); hi = Math.max(hi, x1);
+    bands += `<div class="itin-range" style="left:${x0.toFixed(1)}px;width:${Math.max(2, x1 - x0).toFixed(1)}px;top:${fr.top.toFixed(1)}px;height:${(fr.base - fr.top).toFixed(1)}px"></div>`;
+  }
+  if (!bands) return;
+  el.insertAdjacentHTML("afterbegin", bands);
+  if (live || sel.source !== "profile" || S.scrub?.pinned) return;
+  const one = sel.ranges.length === 1;
+  const num = (v) => `<span class="itin-scrub-num">${v.toFixed(1)}</span>`;
+  const head = one
+    ? `Mile ${num(sel.ranges[0][0] / 1609.344)} – ${num(sel.ranges[0][1] / 1609.344)} · ${num(sel.miles)} mi`
+    : `${sel.n} sections · ${num(sel.miles)} mi`;
+  const key = JSON.stringify(sel.ranges);
+  if (S.rangeNoteKey !== key) { S.rangeNoteKey = key; S.rangeNote = S.deleteNote?.() || ""; }
+  const kinds = [["boat", "Boat"], ["shuttle", "Shuttle"], ["drive", "Drive"]];
+  el.insertAdjacentHTML("beforeend", `<div class="itin-range-box" role="group" aria-label="Selected stretch">
+    <span class="itin-scrub-head">${head}</span>
+    <span class="itin-range-row">
+      <span class="seg" role="group" aria-label="Not hiked">${kinds.map(([k, label]) => `<button type="button" class="seg__btn" data-range-act="transport" data-kind="${k}" aria-pressed="${sel.kind === k}">${label}</button>`).join("")}</span>
+      <button type="button" class="btn btn--ghost btn--sm itin-range-del" data-range-act="delete">Delete</button>
+    </span>
+    ${S.rangeNote ? `<span class="itin-scrub-sub">Delete: ${escapeText(S.rangeNote)}</span>` : ""}
+  </div>`);
+  const box = el.querySelector(".itin-range-box");
+  const bw = box.offsetWidth, pad = 2;
+  box.style.left = `${Math.max(pad, Math.min(W - bw - pad, (lo + hi) / 2 - bw / 2)).toFixed(1)}px`;
+  box.style.top = `${pad}px`;
 }
 
 const escapeText = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));

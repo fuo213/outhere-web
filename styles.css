@@ -2696,6 +2696,10 @@ body.is-line-trip .add-day-row { display: none; }
 .line-menu__sep { margin: var(--space-1) 0; border: 0; border-top: 1px solid var(--border); }
 .line-menu__item--danger { color: var(--danger); }
 .line-menu__item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* A quiet second line under an item: a shortcut, or what a delete takes off the route. */
+.line-menu__hint { display: block; margin-top: calc(var(--space-1) / 2); font: var(--weight-regular) var(--text-sm)/1.25 var(--font-ui); color: var(--text-secondary); }
+.line-menu__item--danger .line-menu__hint { color: var(--text-secondary); }
+.line-menu__tip { margin: 0; padding: 0 var(--space-2) var(--space-1); font-size: var(--text-sm); color: var(--text-secondary); }
 
 .seg__btn,
 .stepper__btn,
