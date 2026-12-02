@@ -9,12 +9,12 @@
 import { map } from "./app.js"; // circular; runtime only
 import { MAP_FONT } from "./config.js";
 import { TripManager, escapeHTML } from "./trip-panel.js"; // circular; runtime only
-import { startRouteDrawing, isDrawingRoute, isDeleteMode, fetchElevationProfile, routeBetween } from "./planning.js"; // circular; runtime only
+import { startRouteDrawing, isDrawingRoute, isDeleteMode, fetchElevationProfile, routeBetween, showPlanningHint, hidePlanningHint } from "./planning.js"; // circular; runtime only
 import { isStopToolActive, addStopAt } from "./stops.js"; // circular; runtime only
 import { isLineTrip, mainRoute, lineIndex, sliceM, passesNear, nearestOnLine, hav, MI, buildPlan, TRANSPORT_KINDS, TRANSPORT_LABEL } from "./line-model.js";
 import {
   redrawLine, appendReturn, sectionAt, sectionEnds, deleteSection, replaceSection, deleteLine, setSectionTransport,
-  normRanges, toggleRange, extendRangeTo, legsTouched, setRangeTransport, deleteRanges,
+  normRanges, toggleRange, extendRangeTo, legsTouched, setRangeTransport, deleteRanges, moveStart, trimStart,
 } from "./line-edit.js";
 
 /** "Camp 2" for camps a redraw took off the route (session only; the flag
@@ -491,6 +491,9 @@ function onLineClick(e) {
     const L = lineIndex(mainRoute(trip)).legs[rp.properties.leg];
     if (L) { closeLineMenu(); clearSelection(); startRedraw(L.startM); return; }
   }
+  // The start ring opens the start's menu (Move start).
+  const ring = map.getLayer("trip-chart-rings") ? map.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ["trip-chart-rings"] }).find((f) => f.properties.ring === "start") : null;
+  if (ring) { clearSelection(); openStartMenu(); return; }
   // Stops and day numerals have their own clicks.
   const pointLayers = ["trip-chart-points", "trip-chart-points-minor", "trip-chart-days", "trip-gap-pins"].filter((id) => map.getLayer(id));
   if (map.queryRenderedFeatures(bbox, { layers: pointLayers }).length) return;
@@ -631,11 +634,179 @@ function openRangeMenu(coord, route) {
 /** True while "Select more" is on (map clicks add or remove sections). */
 export const isSelectingMore = () => selectMore;
 
+// ---------------------------------------------------------------------------
+// Move the start: click the start ring → "Move start" → click the new spot.
+// Off the line, the first stretch is re-routed from there to the line's first
+// hidden anchor (on trails where there is a graph, else straight); on the
+// line, the line simply starts there (the stretch before it goes). Stops on a
+// changed stretch re-attach if the new line passes near, else go off route.
+// A linked out-and-back's finish moves with its start. One undo step.
+// ---------------------------------------------------------------------------
+
+let startMove = null; // { trip, route, anchor, token, previewAt }
+const MS_SRC = "line-move-start", MS_LINE = "line-move-start-line", MS_DOT = "line-move-start-dot";
+const ON_LINE_PX = 10; // a click this close to the line starts the line there
+
+function openStartMenu() {
+  closeLineMenu();
+  const route = selRoute();
+  if (!route) return;
+  const ix = lineIndex(route);
+  const linked = !!route.properties.return_same_way;
+  const html = `
+    <div class="line-menu" role="menu">
+      <p class="line-menu__at">Start · mile <span class="line-menu__num">0.0</span></p>
+      <button type="button" class="line-menu__item" data-act="move-start" role="menuitem">Move start<span class="line-menu__hint">${linked ? "Click the new spot. The finish moves with it." : "Click the new spot on the map"}</span></button>
+    </div>`;
+  linePopup = new maplibregl.Popup({ className: "line-popup", closeButton: false, closeOnClick: true, maxWidth: "260px", offset: 8 })
+    .setLngLat(ix.coords[0]).setHTML(html).addTo(map);
+  linePopup.getElement().addEventListener("click", (ev) => {
+    if (!ev.target.closest("[data-act='move-start']")) return;
+    closeLineMenu();
+    startMoveStart();
+  });
+}
+
+export const isMovingStart = () => !!startMove;
+
+export function startMoveStart() {
+  const trip = TripManager.currentTrip;
+  const route = selRoute();
+  if (!route || isDrawingRoute) return;
+  const ix = lineIndex(route);
+  startMove = { trip, route, anchor: ix.coords[ix.legs[0].b], token: 0, previewAt: null };
+  map.getCanvas().style.cursor = "crosshair";
+  showPlanningHint("Click the new start. Click on the line to start there. Esc cancels.");
+}
+
+function endMoveStart() {
+  if (!startMove) return;
+  startMove = null;
+  map.getCanvas().style.cursor = "";
+  hidePlanningHint();
+  paintMoveStart(null);
+}
+
+/** Where a click at screen point `p` would put the start: on the line (trim) or off it (re-route). */
+function startTarget(p) {
+  const route = startMove.route;
+  const ix = lineIndex(route);
+  const ll = map.unproject(p);
+  const pt = [ll.lng, ll.lat];
+  // Metres per pixel here, so "on the line" means the same on screen at any zoom.
+  const mpp = hav(pt, (({ lng, lat }) => [lng, lat])(map.unproject([p.x + 1, p.y])));
+  const tol = Math.max(3, ON_LINE_PX * mpp);
+  const passes = passesNear(ix, pt, tol);
+  // An out-and-back passes twice: the way out is meant (the earliest pass).
+  const on = passes.length ? passes.reduce((a, b) => (b.m < a.m ? b : a)) : null;
+  if (on && on.m > 1 && on.m < ix.total - 1) return { kind: "trim", pt, m: on.m, coord: on.coord };
+  return { kind: "move", pt };
+}
+
+function paintMoveStart(features) {
+  if (!map.getStyle()) return;
+  const data = { type: "FeatureCollection", features: features || [] };
+  const src = map.getSource(MS_SRC);
+  if (src) { src.setData(data); return; }
+  if (!data.features.length) return;
+  const cs = getComputedStyle(document.documentElement);
+  const tok = (n) => cs.getPropertyValue(n).trim();
+  map.addSource(MS_SRC, { type: "geojson", data });
+  map.addLayer({ id: MS_LINE, type: "line", source: MS_SRC, filter: ["==", ["geometry-type"], "LineString"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": tok("--accent"), "line-width": 3, "line-dasharray": [1.5, 1.5] } });
+  map.addLayer({ id: MS_DOT, type: "circle", source: MS_SRC, filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 6, "circle-color": tok("--surface-raised"), "circle-stroke-color": tok("--accent"), "circle-stroke-width": 2.5 } });
+}
+
+/** Live preview: the new first stretch (routed when it can be), or the stretch a trim drops. */
+async function previewMoveStart(p) {
+  if (!startMove) return;
+  const t = startTarget(p);
+  const tok = ++startMove.token;
+  if (t.kind === "trim") {
+    const gone = sliceM(lineIndex(startMove.route), 0, t.m);
+    paintMoveStart([
+      ...(gone.length >= 2 ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: gone } }] : []),
+      { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: t.coord } },
+    ]);
+    showPlanningHint(`Start here, at mile ${(t.m / MI).toFixed(1)}. The dashed stretch goes.`);
+    return;
+  }
+  showPlanningHint("Click the new start. Click on the line to start there. Esc cancels.");
+  // Straight at once, then the routed path when it arrives (stale answers are dropped).
+  paintMoveStart([
+    { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [t.pt, startMove.anchor] } },
+    { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: t.pt } },
+  ]);
+  if (startMove.busy) { startMove.pending = p; return; }
+  startMove.busy = true;
+  const leg = await routeBetween(t.pt, startMove.anchor);
+  if (!startMove) return;
+  startMove.busy = false;
+  if (tok === startMove.token && leg.coords?.length >= 2) {
+    paintMoveStart([
+      { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: leg.coords } },
+      { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: t.pt } },
+    ]);
+  }
+  if (startMove.pending) { const q = startMove.pending; startMove.pending = null; previewMoveStart(q); }
+}
+
+async function commitMoveStart(p) {
+  const sm = startMove;
+  if (!sm) return;
+  const trip = TripManager.currentTrip;
+  if (trip !== sm.trip || selRoute() !== sm.route) { endMoveStart(); return; }
+  const t = startTarget(p);
+  let leg = null;
+  if (t.kind === "move") {
+    leg = await routeBetween(t.pt, sm.anchor);
+    if (startMove !== sm || TripManager.currentTrip !== trip || selRoute() !== sm.route) return; // cancelled or changed meanwhile
+  }
+  endMoveStart();
+  const route = sm.route;
+  const id = route.properties._id;
+  snapshot("move the start");
+  const res = t.kind === "trim" ? trimStart(trip, t.m) : moveStart(trip, { coords: leg.coords, mode: leg.mode, reason: leg.reason, wayIds: leg.wayIds });
+  if (!res) { undoStack.pop(); return; }
+  for (const l of res.lost) lostLabels.set(l.id, l.label);
+  TripManager.render();
+  TripManager.save();
+  fetchElevationProfile(route.geometry.coordinates, id, { reuse: res.reuse });
+  const parts = [t.kind === "trim" ? "The line starts here now" : leg.mode === "trail" ? "Moved the start; the first stretch follows the trails" : "Moved the start; the first stretch is a straight line"];
+  if (res.regenerated) parts.push("The finish moved with it");
+  if (res.lost.length) { const names = res.lost.map((l) => l.name || l.label); parts.push(`${names.join(", ")} ${names.length === 1 ? "is" : "are"} off your route now`); }
+  if (res.reattached) parts.push(`${res.reattached} stop${res.reattached === 1 ? "" : "s"} moved onto the new line`);
+  showToast(parts.join(". "), { undoable: true, warn: res.lost.length > 0, ms: parts.length > 1 ? 9000 : 6000 });
+}
+
+function initMoveStart() {
+  // Clicks while moving the start are ours alone (no menus, no day focus, no popups).
+  let downAt = null;
+  map.getContainer().addEventListener("mousedown", (e) => { downAt = [e.clientX, e.clientY]; }, true);
+  map.getContainer().addEventListener("click", (e) => {
+    if (!startMove) return;
+    if (!e.target.closest(".maplibregl-canvas-container")) return;
+    if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return; // a pan, not a click
+    e.stopPropagation();
+    e.preventDefault();
+    const r = map.getCanvas().getBoundingClientRect();
+    commitMoveStart({ x: e.clientX - r.left, y: e.clientY - r.top });
+  }, true);
+  let raf = 0, last = null;
+  map.on("mousemove", (e) => {
+    if (!startMove) return;
+    last = e.point;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (last) previewMoveStart(last); });
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && startMove) { e.preventDefault(); endMoveStart(); } }, true);
+  map.on("styledata", () => { if (startMove && !map.getSource(MS_SRC)) paintMoveStart(null); });
+}
+
 let inited = false;
 export function initRouteEdit() {
   if (inited) return;
   inited = true;
   map.on("click", onLineClick);
+  initMoveStart();
   // Shift + press is MapLibre's box zoom, which swallows the click: a
   // shift-click that did not move is ours (extend the selection).
   let shiftDown = null;
