@@ -361,3 +361,22 @@ test("transport on the way out marks the linked way back too, and survives appen
   setSectionTransport(trip, 3, null);                 // clearing from the way back clears both
   assert.ok(segs.every((s) => s.mode !== "transport"));
 });
+
+test("switchbacks within 30 m are one pass: a camp on a zigzag out-and-back reads Out / Back, not Pass 1-4", () => {
+  // Out: a tight zigzag (legs 20 m apart, each 300 m long), then on 1.5 km; back the same way.
+  const zig = [[0, 0]];
+  for (let k = 1; k <= 6; k++) zig.push([k % 2 ? 0.3 : 0, 0.02 * k]);
+  zig.push([0, 1.5 + 0.12]);
+  const route = makeLine(zig);
+  const trip = makeTrip([route]);
+  appendReturn(trip);
+  const ix = M.lineIndex(route);
+  // A camp on the third zig, way out.
+  const m = ix.legs[2].startM + 150;
+  trip.features.push(point("Z", { type: "camp", attach: { route_id: "R", ...M.locateM(ix, m) } }, M.pointAtM(ix, m)));
+  M.syncLineTrip(trip);
+  const e = M.buildPlan(trip).stopsById.get("Z");
+  assert.equal(e.passes, 2, `passes: ${e.passes}`);
+  assert.equal(M.passLabel(e), "out");
+  assert.ok(M.passesNear(ix, M.pointAtM(ix, m), M.OVERLAP_M).length > 2, "the raw passes do count the neighbouring zigs (the old labels)");
+});

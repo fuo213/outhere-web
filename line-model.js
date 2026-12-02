@@ -220,6 +220,21 @@ export function visitsNear(ix, p, radius = NEAR_M) {
 }
 
 /**
+ * The passes of the line at a camp or break, for "On the way: Out / Back":
+ * separate visits (more than SEPARATE_VISIT_M apart along the line, about as
+ * close as the closest), not every switchback that comes within OVERLAP_M.
+ * (Counting switchbacks gave "Pass 1-4" and "Pass 6" on Walter's Wiggles.)
+ */
+export const stopPasses = (ix, p) => visitsNear(ix, p, OVERLAP_M);
+
+/** Which of `passes` holds metre m (the visit within SEPARATE_VISIT_M), or -1. */
+export function passIndex(passes, m) {
+  let best = -1;
+  passes.forEach((q, k) => { if (Math.abs(q.m - m) <= SEPARATE_VISIT_M && (best < 0 || Math.abs(q.m - m) < Math.abs(passes[best].m - m))) best = k; });
+  return best;
+}
+
+/**
  * Where a time stop dropped at p goes: the first pass after `afterM` (the
  * previous camp), else the first pass. Null when no pass is within radius.
  * `camps` ([{ m, coord }], optional): a pass that would put the stop right
@@ -328,8 +343,8 @@ export function buildPlan(trip) {
   const addStop = (day, entry) => { if (!day) return; day.stops.push({ ...entry, dayM: entry.m - day.fromM }); };
 
   for (const t of timed) {
-    const passes = passesNear(ix, t.coord, OVERLAP_M);
-    const pIdx = passes.findIndex((q) => Math.abs(q.m - t.m) < OVERLAP_M * 2.5);
+    const passes = stopPasses(ix, t.coord);
+    const pIdx = passIndex(passes, t.m);
     const entry = { id: t.id, f: t.f, kind: t.kind, m: t.m, passes: passes.length, pass: pIdx, offRoute: false };
     plan.stopsById.set(t.id, entry);
     addStop(t.kind === "camp" ? arrivalDay(t.id) : moveDayAt(t.m), entry);

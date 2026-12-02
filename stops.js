@@ -21,8 +21,8 @@ import { metersPerPixel } from "./routing.js";
 import { glyphIcon } from "./sketch.js";
 import { offRouteConsequence } from "./line-panel.js"; // circular; runtime only
 import {
-  isLineTrip, mainRoute, lineIndex, choosePass, locateM, nearestOnLine, passesNear, resolveAttach,
-  buildPlan, stopKind, round6, OVERLAP_M, MI, pointAtM,
+  isLineTrip, mainRoute, lineIndex, choosePass, locateM, nearestOnLine, stopPasses, resolveAttach,
+  buildPlan, stopKind, round6, MI, pointAtM,
   sameSiteCandidate, linkSameSite, unlinkSameSite, shareCampFields, campEchoes,
 } from "./line-model.js";
 import { moveStopAlong } from "./line-edit.js";
@@ -393,7 +393,7 @@ function choosePassFor(id, i) {
   const route = mainRoute(TripManager.currentTrip);
   if (!f || !route) return;
   const ix = lineIndex(route);
-  const passes = passesNear(ix, f.geometry.coordinates, OVERLAP_M);
+  const passes = stopPasses(ix, f.geometry.coordinates);
   const q = passes[i];
   if (!q) return;
   snapshot("change pass");
