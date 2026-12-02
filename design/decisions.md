@@ -157,6 +157,16 @@ change tokens or principles. Propose, then log.
     the format has no field for it. Proposed for the schema (outhere first).
   - Not timed: day-hike spurs (consistent with day totals being route
     miles; a spur shows its own "x mi rt").
+  - **Fix (fix/day-time-clamp): no runaway times.** Tobler's speed tends to
+    0 as slope grows, and a straight gap across a canyon has a huge apparent
+    slope (QA saw "26518242938856 h"; a real Zion day read 7½–10 h for
+    1.9 mi). Slope per 50 m step is clamped to ±50 % (`MAX_SLOPE`, steeper
+    than almost any walked trail; 0.9 km/h up, 1.3 down at the cap) with a
+    0.5 km/h floor. **Straight gap legs (`manual`, `no_path`) are timed on
+    distance alone at the flat off-path rate** (about 1.8 km/h at Steady):
+    they are not a real path, so their straight-line slope isn't a walked
+    grade. A day over 48 h, or non-finite, is withheld: the line reads "No
+    time estimate for this day" and it drops out of the trip's chip.
 
 - 2026-11-11 · **Embedded planner on the landing hero** (`?embed=1`): the
   planner as a read-only demo in an iframe. Panel narrowed to 380 px on
