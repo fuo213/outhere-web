@@ -288,3 +288,43 @@ test("linked out-and-back: trimming the start trims the finish", () => {
   assert.equal(returnLink(route.properties.segments).linked, true);
   sameSpots(spots, trip);
 });
+
+test("moveStart joining mid-way along the first leg keeps the rest of it; stops after the join keep their legs", () => {
+  const { trip, route } = fourLegs();
+  const spots = coordsOf(trip, ["C0", "C1", "B2", "C3"]);
+  // A straight start from 0.6 km north of x = 0.6, joining the line at 0.6 km (C0 at 0.5 km is before the join, 100 m from the new stretch).
+  const res = moveStart(trip, drawnLegs([[0.6, 0.6], [0.6, 0]])[0], { joinM: km(0.6) });
+  assert.ok(res);
+  const ix = M.lineIndex(route);
+  assert.equal(route.properties.segments.length, 5, "new leg + the rest of leg 0 + legs 1..3");
+  near(M.hav(ix.coords[0], pt(0.6, 0.6)), 0, 0.5);
+  near(ix.total, 600 + km(3.4), 6, "0.6 km straight (north) + the 3.4 km kept");
+  sameSpots({ C1: spots.C1, B2: spots.B2, C3: spots.C3 }, trip);
+  assert.deepEqual(["C1", "B2", "C3"].map((id) => get(trip, id).properties.attach.leg), [2, 3, 4], "leg indices shifted by the inserted leg");
+  assert.ok(get(trip, "C0").properties.attach === undefined || res.reattached >= 1, "C0 re-attached or off route, never deleted");
+  assert.ok(trip.features.some((f) => f.properties._id === "C0"));
+  assert.deepEqual(route.properties.segments.slice(2).map((s) => s.osm_way_ids), [[101, 201], [102, 202], [103, 203]], "kept legs keep their routed metadata");
+});
+
+test("moveStart joining at metre 0 extends the line backwards (nothing of the line is lost)", () => {
+  const { trip, route } = fourLegs();
+  const spots = coordsOf(trip, ["C0", "C1", "B2", "C3"]);
+  const t0 = M.lineIndex(route).total;
+  moveStart(trip, drawnLegs([[-1, 0], [0, 0]])[0], { joinM: 0 });
+  const ix = M.lineIndex(route);
+  near(ix.total, t0 + km(1), 2);
+  assert.equal(route.properties.segments.length, 5);
+  sameSpots(spots, trip);
+  assert.deepEqual(["C0", "C1", "B2", "C3"].map((id) => get(trip, id).properties.attach.leg), [1, 2, 3, 4]);
+});
+
+test("linked out-and-back: a start joined mid-leg moves the finish too and stays linked", () => {
+  const { trip, route } = outAndBack();
+  const spots = coordsOf(trip, ["O", "K"]);
+  moveStart(trip, drawnLegs([[0.4, 0.5], [0.4, 0]])[0], { joinM: km(0.4) });
+  const ix = M.lineIndex(route);
+  assert.equal(returnLink(route.properties.segments).linked, true);
+  near(M.hav(ix.coords.at(-1), pt(0.4, 0.5)), 0, 0.5, "the finish is the new start");
+  near(ix.total, 2 * (500 + km(2.6)), 10);
+  sameSpots(spots, trip);
+});

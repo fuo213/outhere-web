@@ -684,16 +684,44 @@ export function deleteRanges(trip, ranges) {
 
 /**
  * Move the start of the line. `leg` ({ coords, mode, reason?, wayIds? }) runs
- * from the new start to the line's first hidden anchor (the end of leg 0);
- * the rest of the line is untouched. Stops on the old first stretch re-attach
+ * from the new start to the line's first hidden anchor (the end of leg 0), or
+ * to metre `joinM` of the first leg (0 = the old start: the line is extended
+ * backwards); the rest of the line is untouched. Stops on the old first stretch re-attach
  * if the new one passes near them, else go off route. On a linked
  * out-and-back the finish moves with the start. Mutates the trip.
  */
-export function moveStart(trip, leg) {
+export function moveStart(trip, leg, { joinM = null } = {}) {
   const route = mainRoute(trip);
   if (!route || !(leg?.coords?.length >= 2)) return null;
   const ix = lineIndex(route);
-  return redrawLine(trip, { cutM: 0, rejoinM: ix.legs[0].endM, newLegs: [leg], startEdit: true });
+  // joinM: the new stretch joins the line there instead (a straight start
+  // joins where the line is nearest, so the trail beyond it is kept).
+  const rejoinM = joinM != null ? Math.max(0, Math.min(ix.legs[0].endM, joinM)) : ix.legs[0].endM;
+  return redrawLine(trip, { cutM: 0, rejoinM, newLegs: [leg], startEdit: true });
+}
+
+/**
+ * Where a new start off the line joins it: the nearest point of the first leg
+ * (metre and coordinate). 0 means the old start (the line grows backwards).
+ */
+export function startJoin(route, p) {
+  const ix = lineIndex(route);
+  const L = ix.legs[0];
+  if (!L) return null;
+  const kx = Math.cos((p[1] * Math.PI) / 180) * 111320, ky = 110574;
+  let best = { m: 0, coord: ix.coords[0], d: Infinity };
+  for (let i = L.a + 1; i <= L.b; i++) {
+    const a = ix.coords[i - 1], b = ix.coords[i];
+    const ax = (a[0] - p[0]) * kx, ay = (a[1] - p[1]) * ky, bx = (b[0] - p[0]) * kx, by = (b[1] - p[1]) * ky;
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+    const d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (d < best.d) {
+      const m = ix.cum[i - 1] + t * (ix.cum[i] - ix.cum[i - 1]);
+      best = { m, coord: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])], d };
+    }
+  }
+  return best;
 }
 
 /** Start the line further along, at metre m (the stretch before it goes). */

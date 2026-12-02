@@ -14,7 +14,7 @@ import { isStopToolActive, addStopAt } from "./stops.js"; // circular; runtime o
 import { isLineTrip, mainRoute, lineIndex, sliceM, passesNear, nearestOnLine, hav, MI, buildPlan, TRANSPORT_KINDS, TRANSPORT_LABEL } from "./line-model.js";
 import {
   redrawLine, appendReturn, sectionAt, sectionEnds, deleteSection, replaceSection, deleteLine, setSectionTransport,
-  normRanges, toggleRange, extendRangeTo, legsTouched, setRangeTransport, deleteRanges, moveStart, trimStart,
+  normRanges, toggleRange, extendRangeTo, legsTouched, setRangeTransport, deleteRanges, moveStart, trimStart, startJoin,
 } from "./line-edit.js";
 
 /** "Camp 2" for camps a redraw took off the route (session only; the flag
@@ -737,9 +737,11 @@ async function previewMoveStart(p) {
     return;
   }
   showPlanningHint("Click the new start. Click on the line to start there. Esc cancels.");
-  // Straight at once, then the routed path when it arrives (stale answers are dropped).
+  // Straight to where it would join at once, then the routed path when it
+  // arrives (stale answers are dropped).
+  const join = startJoin(startMove.route, t.pt);
   paintMoveStart([
-    { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [t.pt, startMove.anchor] } },
+    { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [t.pt, join.coord] } },
     { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: t.pt } },
   ]);
   if (startMove.busy) { startMove.pending = p; return; }
@@ -747,7 +749,7 @@ async function previewMoveStart(p) {
   const leg = await routeBetween(t.pt, startMove.anchor);
   if (!startMove) return;
   startMove.busy = false;
-  if (tok === startMove.token && leg.coords?.length >= 2) {
+  if (tok === startMove.token && leg.mode === "trail" && leg.coords?.length >= 2) {
     paintMoveStart([
       { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: leg.coords } },
       { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: t.pt } },
@@ -771,13 +773,21 @@ async function commitMoveStart(p) {
   const route = sm.route;
   const id = route.properties._id;
   snapshot("move the start");
-  const res = t.kind === "trim" ? trimStart(trip, t.m) : moveStart(trip, { coords: leg.coords, mode: leg.mode, reason: leg.reason, wayIds: leg.wayIds });
+  let res;
+  if (t.kind === "trim") res = trimStart(trip, t.m);
+  else if (leg.mode === "trail") res = moveStart(trip, { coords: leg.coords, mode: "trail", wayIds: leg.wayIds });
+  else {
+    // Off the trails (or no graph here): a straight line to where the line is
+    // nearest, so the trail beyond it stays (at the old start: the line grows).
+    const join = startJoin(route, t.pt);
+    res = moveStart(trip, { coords: [t.pt, join.coord], mode: leg.mode, reason: leg.reason }, { joinM: join.m < 1 ? 0 : join.m });
+  }
   if (!res) { undoStack.pop(); return; }
   for (const l of res.lost) lostLabels.set(l.id, l.label);
   TripManager.render();
   TripManager.save();
   fetchElevationProfile(route.geometry.coordinates, id, { reuse: res.reuse });
-  const parts = [t.kind === "trim" ? "The line starts here now" : leg.mode === "trail" ? "Moved the start; the first stretch follows the trails" : "Moved the start; the first stretch is a straight line"];
+  const parts = [t.kind === "trim" ? "The line starts here now" : leg.mode === "trail" ? "Moved the start; the first stretch follows the trails" : "Moved the start; a straight line joins the line where it is nearest"];
   if (res.regenerated) parts.push("The finish moved with it");
   if (res.lost.length) { const names = res.lost.map((l) => l.name || l.label); parts.push(`${names.join(", ")} ${names.length === 1 ? "is" : "are"} off your route now`); }
   if (res.reattached) parts.push(`${res.reattached} stop${res.reattached === 1 ? "" : "s"} moved onto the new line`);
