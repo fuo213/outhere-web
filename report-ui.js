@@ -197,7 +197,7 @@ function renderForm(body, spot, { checkFailed = false } = {}) {
     const block = sendBlock({ choice, sentCount: cap.count() });
     sendBtn.disabled = block !== null;
     const mapOnly = choice === CHOICE_MAP_ONLY;
-    walkedPanel.hidden = choice !== CHOICE_WALKED;
+    walkedPanel.hidden = choice !== CHOICE_WALKED || block === "capped";
     mapOnlyPanel.hidden = !mapOnly;
     sendBtn.hidden = mapOnly;
     capNote.hidden = block !== "capped";
@@ -244,9 +244,9 @@ function renderForm(body, spot, { checkFailed = false } = {}) {
     checkFailed ? el("p", { class: "report-sub", text: "Couldn’t check for notes already filed here, so it may be a duplicate." }) : null,
     kindField,
     walkedGroup,
+    capNote,
     walkedPanel,
     mapOnlyPanel,
-    capNote,
     status,
     el("div", { class: "report-actions" }, sendBtn, cancelBtn, el("span", { class: "report-spacer" }), editLink),
   );
