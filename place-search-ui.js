@@ -165,9 +165,9 @@ function buildOption(e, i, query) {
   appendHighlighted(name, e.name, query);
 
   const d = describeEntry(e, { fallbackPlace: fallback });
-  // Another region's result always names that region (the area alone, "Zion
-  // National Park", would not say which map to open).
-  if (resultsOther && e.area && otherName && !e.area.includes(otherName)) d.where = `${e.area} · ${otherName}`;
+  // Another region's result names the region that will open, not the area
+  // ("Canyonlands: Island in the Sky" says which map you are about to get).
+  if (resultsOther && otherName) d.where = otherName;
   const meta = document.createElement("span");
   meta.className = "place-opt-meta";
   meta.append(d.kind);

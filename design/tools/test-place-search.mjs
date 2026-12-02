@@ -299,12 +299,12 @@ test("typo fallback is fast on a state-sized index", () => {
   assert.equal(search(big, "Angles Landing")[0].name, "Angels Landing");
 });
 
-test("regionForPoint picks the smallest region containing the point", () => {
+test("regionForPoint picks the containing region with the nearest centre", () => {
   const b = (w, s, e, n) => ({ west: w, south: s, east: e, north: n });
   const regs = [
-    { id: "maze", bounds: b(-110.5, 37.9, -109.8, 38.5) },
-    { id: "needles", bounds: b(-110.0, 38.0, -109.6, 38.3) },
-    { id: "zion", bounds: b(-113.3, 37.1, -112.8, 37.5) },
+    { id: "maze", center: [-110.15, 38.2], bounds: b(-110.5, 37.9, -109.8, 38.5) },
+    { id: "needles", center: [-109.82, 38.15], bounds: b(-110.0, 37.9, -109.5, 38.3) },
+    { id: "zion", center: [-113.05, 37.3], bounds: b(-113.3, 37.1, -112.8, 37.5) },
   ];
   assert.equal(regionForPoint(-109.85, 38.1, regs, "maze").id, "needles");
   assert.equal(regionForPoint(-110.2, 38.2, regs).id, "maze");

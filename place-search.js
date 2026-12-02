@@ -432,19 +432,21 @@ export function otherRegionIndexes(sources, regions, dev = new Map()) {
 
 /**
  * The region whose map should open for a place found in another region:
- * among `candidates` (catalog area regions) the smallest one whose bounds
- * contain the point. Overlapping regions (Maze and Needles share Chesler
- * Park's neighbourhood) otherwise show whichever index was merged first.
- * Falls back to the first candidate whose index held it, or null.
+ * among `candidates` (catalog area regions) those whose bounds contain the
+ * point, the one whose centre is closest. Regions overlap (Maze, Needles and
+ * Island in the Sky bounds share ground), so "first index that had it" or
+ * "smallest bounds" pick the wrong map for places like The Maze.
+ * Falls back to the candidate with id `fallbackId`, or null.
  */
 export function regionForPoint(lon, lat, candidates, fallbackId = "") {
   let best = null;
-  let bestArea = Infinity;
+  let bestD = Infinity;
   for (const r of candidates || []) {
     const b = r.bounds;
     if (!b || lon < b.west || lon > b.east || lat < b.south || lat > b.north) continue;
-    const area = (b.east - b.west) * (b.north - b.south);
-    if (area < bestArea) { best = r; bestArea = area; }
+    const c = Array.isArray(r.center) ? r.center : [(b.west + b.east) / 2, (b.south + b.north) / 2];
+    const d = (c[0] - lon) ** 2 + (c[1] - lat) ** 2;
+    if (d < bestD) { best = r; bestD = d; }
   }
   return best || (candidates || []).find((r) => r.id === fallbackId) || null;
 }
