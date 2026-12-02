@@ -1,0 +1,304 @@
+/**
+ * Day time and daylight: how long a day's walking takes, when the sun sets,
+ * and whether the walk fits in the light. Pure (no DOM, no map, no network):
+ * the trip panel hands it profiles and dates and renders what comes back.
+ *
+ * Moving time: Tobler's hiking function on the elevation profile.
+ *   speed = 6 · exp(−3.5 · |slope + 0.05|) km/h, slope = rise / run
+ * It peaks at a gentle descent (−5 %), slows on steep climbs AND steep
+ * descents, and needs nothing but distance and elevation. The profile is read
+ * in 50 m steps (dense enough to see a switchback grade, coarse enough that
+ * DEM noise doesn't count as slope). Tobler's own numbers are for a walker
+ * without a pack (5.0 km/h, 3.1 mph on the flat), so the pace setting scales
+ * them for a loaded backpacker. Legs with no mapped trail (a Shift leg, or
+ * the trails don't connect) walk at Tobler's off-path rate, 3/5 of on-trail.
+ * Transport legs (boat, shuttle, drive) take no walking time.
+ *
+ * The estimate is a range: the model's figure on the map's numbers, up to
+ * 25 % more. Map distance runs about 7 % under GPS tracks and 3DEP climb
+ * about 7 % low in total (some days 25 %), so real days run long, not short.
+ *
+ * Daylight: NOAA's general solar position equations (the "fractional year"
+ * form from NOAA GML's solar calculation details, refined once at the event's
+ * own time), good to a minute or two in the lower 48. Times are shown in the
+ * trip's own time zone (rough US zones by location, below), never the
+ * browser's.
+ */
+
+const RAD = Math.PI / 180, R = 6371008.8, FT = 0.3048;
+
+// ---------------------------------------------------------------------------
+// Pace
+// ---------------------------------------------------------------------------
+
+/**
+ * Pace settings: a factor on Tobler's speed. Steady (the default) is 3/4 of
+ * Tobler: 2.3 mph on the flat with a pack, which is about Naismith's 3 mph
+ * less the usual pack allowance.
+ */
+export const PACES = {
+  relaxed: { label: "Relaxed", factor: 0.6 },
+  steady: { label: "Steady", factor: 0.75 },
+  fast: { label: "Fast", factor: 0.95 },
+};
+export const DEFAULT_PACE = "steady";
+export const paceFactor = (pace) => (typeof pace === "number" && pace > 0 ? pace : (PACES[pace] || PACES[DEFAULT_PACE]).factor);
+
+/** The range's upper end: the model's time plus this share. */
+export const RANGE_HIGH = 1.25;
+/** Tobler's off-path factor (3/5 of the on-trail speed). */
+export const OFF_PATH = 0.6;
+/** Profile is read in steps of about this many metres. */
+export const STEP_M = 50;
+
+/** Tobler's hiking function, km/h, for slope = rise / run. */
+export function toblerKmh(slope) {
+  return 6 * Math.exp(-3.5 * Math.abs(slope + 0.05));
+}
+
+/**
+ * Speed multiplier for one routing segment. 0 = not walked (transport legs:
+ * the hook that keeps boats, shuttles and drives out of the time); OFF_PATH
+ * where there is no mapped trail; 1 otherwise (trail, imported recordings,
+ * and lines in areas without routing, where we can't tell).
+ */
+export function legFactor(seg) {
+  if (!seg) return 1;
+  if (seg.mode === "transport") return 0;
+  if (seg.mode === "manual") return OFF_PATH;
+  if (seg.mode === "straight" && seg.reason === "no_path") return OFF_PATH;
+  return 1;
+}
+/** Legs whose elevation came from Open-Meteo on a "mixed" route: everything walked that isn't a routed trail leg. */
+const offGraphLeg = (seg) => !!seg && seg.mode !== "trail" && seg.mode !== "transport";
+
+/**
+ * Leg intervals (metres along a route) from its segments' coord_range. Legs
+ * without a usable coord_range are skipped; with no segments at all the
+ * whole route is one trail-like leg.
+ * @param {number[][]} coords
+ * @param {object[]} segments
+ * @returns {{ total: number, legs: { a: number, b: number, seg: object|null }[] }}
+ */
+export function legIntervals(coords, segments) {
+  const cum = [0];
+  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + hav(coords[i - 1], coords[i]));
+  const total = cum.at(-1) || 0;
+  const out = [];
+  for (const seg of segments || []) {
+    const r = seg?.coord_range;
+    if (!Array.isArray(r) || !(r[0] >= 0) || !(r[1] < cum.length) || r[1] < r[0]) continue;
+    out.push({ a: cum[r[0]], b: cum[r[1]], seg });
+  }
+  if (!out.length) out.push({ a: 0, b: total, seg: null });
+  return { total, legs: out };
+}
+
+/**
+ * Moving hours over [from, to] metres of a profiled line, at Tobler × pace.
+ * @param {object} o
+ * @param {number[]} o.profile   feet, evenly spaced by distance, ends included
+ * @param {number} o.total       metres the profile spans
+ * @param {{a:number,b:number,seg:object|null}[]} [o.legs]  per-leg factors (legFactor); default: all trail
+ * @param {number} [o.from=0] @param {number} [o.to=total]
+ * @param {string|number} [o.pace]  "relaxed" | "steady" | "fast" | a factor
+ * @returns {{ hours: number, walkedM: number, offPathM: number, skippedM: number }}
+ */
+export function movingHours({ profile, total, legs = null, from = 0, to = total, pace = DEFAULT_PACE }) {
+  const res = { hours: 0, walkedM: 0, offPathM: 0, skippedM: 0 };
+  if (!(total > 0) || !(to > from)) return res;
+  const flat = !Array.isArray(profile) || profile.length < 2;
+  const n = flat ? 0 : profile.length;
+  const elevM = (m) => {
+    if (flat) return 0;
+    const t = Math.max(0, Math.min(1, m / total)) * (n - 1);
+    const k = Math.min(n - 2, Math.floor(t));
+    return (profile[k] + (t - k) * (profile[k + 1] - profile[k])) * FT;
+  };
+  const pf = paceFactor(pace);
+  const spans = (legs?.length ? legs : [{ a: 0, b: total, seg: null }])
+    .map((l) => ({ a: Math.max(from, l.a), b: Math.min(to, l.b), f: legFactor(l.seg) }))
+    .filter((s) => s.b - s.a > 1e-6);
+  for (const s of spans) {
+    const len = s.b - s.a;
+    if (s.f === 0) { res.skippedM += len; continue; }
+    if (s.f < 1) res.offPathM += len;
+    res.walkedM += len;
+    const k = Math.max(1, Math.ceil(len / STEP_M)), dx = len / k;
+    for (let j = 0; j < k; j++) {
+      const m0 = s.a + j * dx;
+      const slope = (elevM(m0 + dx) - elevM(m0)) / dx;
+      res.hours += dx / 1000 / (toblerKmh(slope) * pf * s.f);
+    }
+  }
+  return res;
+}
+
+/** [low, high] hours for a model time: the time itself up to RANGE_HIGH × it. */
+export const timeRange = (hours) => [hours, hours * RANGE_HIGH];
+
+// ---------------------------------------------------------------------------
+// Elevation confidence
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a stretch's climb comes from, for the "less certain" flag.
+ * "open-meteo" when the route's profile is Open-Meteo, or a mixed route
+ * (3DEP on trail legs, Open-Meteo filled in elsewhere) walks at least
+ * `minM` of non-trail legs in [from, to]. Otherwise the route's source
+ * ("usgs-3dep", "recorded", "mixed", or null when unknown).
+ */
+export function climbSource({ source, legs = null, from = 0, to = Infinity, minM = 100 }) {
+  if (source === "open-meteo") return "open-meteo";
+  if (source === "mixed" && legs) {
+    let off = 0;
+    for (const l of legs) if (offGraphLeg(l.seg)) off += Math.max(0, Math.min(to, l.b) - Math.max(from, l.a));
+    if (off >= minM) return "open-meteo";
+  }
+  return source || null;
+}
+
+// ---------------------------------------------------------------------------
+// Sun
+// ---------------------------------------------------------------------------
+
+const dayOfYear = (y, m, d) => (Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 864e5 + 1;
+const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+/** Equation of time (minutes) and declination (radians) at fractional year γ. */
+function solar(g) {
+  const eqtime = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g)
+    - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g)
+    - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g)
+    - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  return { eqtime, decl };
+}
+
+/**
+ * Sunrise and sunset (NOAA, official zenith 90.833°: refraction + the sun's
+ * radius) on a calendar date at a place.
+ * @param {string} iso   "YYYY-MM-DD" (the local calendar date)
+ * @param {number} lat   degrees
+ * @param {number} lon   degrees, east positive
+ * @returns {{ sunrise: Date, sunset: Date } | { polar: "day"|"night" } | null}
+ */
+export function sunTimes(iso, lat, lon) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+  if (!m || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  const doy = dayOfYear(y, mo, d), days = isLeap(y) ? 366 : 365;
+  const midnight = Date.UTC(y, mo - 1, d);
+  // Local solar noon is near 12:00 − lon/15 h UTC; the events straddle it.
+  const event = (sign) => {
+    let utcMin = 720 - 4 * lon;
+    for (let it = 0; it < 2; it++) {
+      const g = ((2 * Math.PI) / days) * (doy - 1 + (utcMin / 60 - 12) / 24);
+      const { eqtime, decl } = solar(g);
+      const c = Math.cos(90.833 * RAD) / (Math.cos(lat * RAD) * Math.cos(decl)) - Math.tan(lat * RAD) * Math.tan(decl);
+      if (c > 1) return { polar: "night" };
+      if (c < -1) return { polar: "day" };
+      const ha = Math.acos(c) / RAD;
+      utcMin = 720 - 4 * (lon + sign * ha) - eqtime;
+    }
+    return { t: new Date(midnight + utcMin * 60000) };
+  };
+  const rise = event(1), set = event(-1);
+  if (rise.polar || set.polar) return { polar: rise.polar || set.polar };
+  return { sunrise: rise.t, sunset: set.t };
+}
+
+/**
+ * IANA time zone for a spot in the United States, roughly (boxes along the
+ * zone lines; near a line it can be an hour out). Booot covers US regions
+ * only; elsewhere it returns null and callers fall back to the browser's zone.
+ */
+export function usTimeZone(lon, lat) {
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+  if (lat > 51 && lon < -129) return lon < -169 ? "America/Adak" : "America/Anchorage";
+  if (lat < 23 && lon < -154 && lon > -161) return "Pacific/Honolulu";
+  if (lat < 24 || lat > 50 || lon < -125 || lon > -66) return null;
+  // Arizona keeps standard time all year (the Navajo Nation's DST is ignored).
+  if (lat < 37 && lat > 31.3 && lon > -114.8 && lon < -109.05) return "America/Phoenix";
+  if (lon < -114.05 && !(lat > 42 && lon > -117.2 && lat < 46)) return "America/Los_Angeles"; // Idaho south of the panhandle is Mountain
+  if (lon < -101.5 || (lat < 32.5 && lon < -104.5)) return "America/Denver";
+  if (lon < -87.5 || (lat < 31 && lon < -85)) return "America/Chicago";
+  return "America/New_York";
+}
+
+/** "5:12 pm" in `timeZone` (null: the browser's own zone). */
+export function formatClock(date, timeZone = null) {
+  try {
+    return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true, ...(timeZone ? { timeZone } : {}) })
+      .format(date).replace(/\s?AM$/i, " am").replace(/\s?PM$/i, " pm");
+  } catch {
+    return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true }).format(date).toLowerCase();
+  }
+}
+
+/** Hour the walking day starts, after sunrise. */
+export const START_AFTER_SUNRISE_H = 1;
+/** A finish this close to sunset (hours) is "tight". */
+export const TIGHT_H = 1;
+
+/**
+ * Does a day's walk fit in its daylight? Starts START_AFTER_SUNRISE_H after
+ * sunrise and walks the upper end of the time range (breaks not counted).
+ * @returns {null | { sunrise: Date, sunset: Date, start: Date, finish: Date,
+ *   daylightH: number, status: "ok"|"tight"|"dark", polar?: string }}
+ */
+export function daylightCheck({ date, lat, lon, highHours = 0 }) {
+  const s = sunTimes(date, lat, lon);
+  if (!s) return null;
+  if (s.polar) return { polar: s.polar, status: s.polar === "night" ? "dark" : "ok" };
+  const start = new Date(s.sunrise.getTime() + START_AFTER_SUNRISE_H * 36e5);
+  const finish = new Date(start.getTime() + highHours * 36e5);
+  const spare = (s.sunset - finish) / 36e5;
+  const status = !(highHours > 0) ? "ok" : spare < 0 ? "dark" : spare < TIGHT_H ? "tight" : "ok";
+  return { ...s, start, finish, daylightH: (s.sunset - s.sunrise) / 36e5, status };
+}
+
+// ---------------------------------------------------------------------------
+// Presenting estimates
+// ---------------------------------------------------------------------------
+
+const HALF = ["", "½"];
+/** 5.5 → "5½", 6 → "6", 0.5 → "½". */
+const halves = (h) => {
+  const whole = Math.floor(h + 1e-9), half = h - whole > 0.25 ? 1 : 0;
+  return whole === 0 && half ? "½" : `${whole}${HALF[half]}`;
+};
+
+/**
+ * A time range for people: half hours, rounded outward ("5–6½ h"); under
+ * an hour in 10-minute steps ("40–50 min"). Never a zero-width range.
+ */
+export function formatHoursRange(lo, hi) {
+  if (!(hi > 0)) return "";
+  if (hi <= 1) {
+    const a = Math.max(10, Math.floor((lo * 60) / 10) * 10);
+    let b = Math.ceil((hi * 60) / 10) * 10;
+    if (b <= a) b = a + 10;
+    return b >= 60 && a < 60 ? `${a} min–1 h` : `${a}–${b} min`;
+  }
+  const a = Math.max(0.5, Math.floor(lo * 2) / 2);
+  let b = Math.ceil(hi * 2) / 2;
+  if (b <= a) b = a + 0.5;
+  return `${halves(a)}–${halves(b)} h`;
+}
+
+/** "~9.0 mi" */
+export const approxMiles = (mi) => `~${mi.toFixed(1)} mi`;
+/** Climb to the nearest 10 ft: "~+1,880" (no unit; callers add " ft"). */
+export const approxFt = (ft, sign = "+") => `~${sign}${(Math.round(ft / 10) * 10).toLocaleString("en-US")}`;
+
+/** The quiet note behind every estimate (kept in one place so web copy stays consistent). */
+export const ESTIMATE_NOTE = "Map figures run short: routed miles measured about 7% under GPS tracks, and 3DEP climb about 7% low overall (some days 25%). Times are moving time at your pace from Tobler’s hiking function, breaks not included; legs with no mapped trail are timed slower.";
+
+// ---------------------------------------------------------------------------
+
+function hav(a, b) {
+  const dLat = (b[1] - a[1]) * RAD, dLon = (b[0] - a[0]) * RAD;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
