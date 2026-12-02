@@ -39,7 +39,7 @@ not, so tiles fail to load there). No install or build; edit and reload.
 | `sketch.js` | The drawing kit: ink strokes, pencil hatching, paper grain, the hand-drawn glyph family (also used as stop icons) |
 | `planning.js` | Drawing the line (clicks only guide snapping; Shift = straight leg, Esc cancels, double-click finishes). Modes: new line, `redraw` (seeded at a cut, rejoins the faint old line), `spur` (day hike from a stop). Live routed preview, undo, gap card, legs → trip features (schema 1.1 `segments`), elevation profiles |
 | `line-model.js` | Pure 1.2 model: line index (legs, metres), attach resolve/locate, passes and visits near a point, `buildPlan` (camps → days, stops per day/visit), `syncLineTrip` (trip.days for mobile), `displayTrip` (the line cut per day for the chart + profile), `canConvertToLine` / `convertTypedVertices` (the opt-in 1.1 → 1.2 switch) |
-| `line-edit.js` | Pure line edits (also `moveStopAlong`, `setSectionTransport`): `redrawLine` (stitch a drawn path in, shift / re-attach / flag stops, regenerate a linked way back, say which stretches keep their elevation), `appendReturn`, `returnLink` |
+| `line-edit.js` | Pure line edits (also `moveStopAlong`, `setSectionTransport`, ranges: `splitLine` / `setRangeTransport` / `deleteRanges`, the start: `moveStart` / `trimStart`): `redrawLine` (stitch a drawn path in, shift / re-attach / flag stops, regenerate a linked way back, say which stretches keep their elevation), `appendReturn`, `returnLink` |
 | `elevation.js` | Pure elevation sampling: density rule (~1 sample / 100 m, max 800), `fetchElevations` (sequential chunks of ≤100 to Open-Meteo, backoff, all or nothing), `buildProfile` (reuses the old profile on unchanged stretches), `gainLoss` / `hysteresisGainLoss` (3 m hysteresis, shared with gpx-core.js); `hysteresisClimb` / `climbCurve` / `climbBetween`: the one definition of per-day and per-stretch gain/loss, read off the route's cumulative climb curve (internal `_climb_ft`, stripped on export), so days add up to the route total |
 | `tests/` | Plain-node unit tests for the three pure modules above: `node tests/run.mjs` (no dependencies) |
 | `stops.js` | Stop tool (keys 1-6: camp, break, water, hazard, viewpoint, note) and the stop menu (name, nights, water source/reliability, Out/Back, day hike, move, delete) |
@@ -299,6 +299,44 @@ separate Point features:
   (Cmd/Ctrl-Z or the toast). On a linked out-and-back, deleting an outbound
   section rebuilds the way back; deleting the last outbound section keeps the
   way back and bridges to the turnaround.
+- **Selecting a stretch** (route-edit.js selection; line-edit.js
+  `splitLine`, `setRangeTransport`, `deleteRanges`, `extendRangeTo`,
+  `toggleRange`; tested in `tests/line-range.test.mjs`). The selection is
+  metre ranges of the line, shared by map and profile (window event
+  `booot:line-selection`; `getLineSelection`, `selectLineRanges`). Map: a
+  click selects one section, shift-click extends to one contiguous range in
+  line order (on overlapping passes, the pass nearest the selection;
+  MapLibre's box zoom swallows shift-clicks, so a still shift press is caught
+  on mouseup), "Select more" toggles sections (Esc leaves the mode, a second
+  Esc clears). Profile (itinerary-panel.js): press and drag on empty profile
+  selects an exact range (mouse / pen after 4 px; touch after a 400 ms hold,
+  else a touch drag reads the profile); ends snap within 6 px to camps,
+  anchors and line ends. Bulk actions: Not hiked (Boat / Shuttle / Drive,
+  press the active one to clear) and Delete (each range by the section rules,
+  far end first; the box / menu says who would go off route, from a dry run).
+  Acting on an exact range first splits the line at its ends (`splitLine`:
+  one interpolated vertex, both pieces keep the leg's record incl.
+  `osm_way_ids`, a cut on a linked leg is mirrored so the way back stays
+  linked, stops keep their spot with offsets floored). Snap to trails and
+  Redraw stay single-section. One undo step each. While the pointer is down
+  on the profile a full repaint waits for the release (replacing the drawing
+  mid-drag dropped pointer capture), and a lost capture is not a cancel.
+- **Move start** (route-edit.js `startMoveStart`; line-edit.js `moveStart`,
+  `trimStart`, `startJoin`). The start ring (or the one ring of an
+  out-and-back / loop) opens "Move start"; then a click within 10 px of the
+  line starts the line there (`trimStart`; on an out-and-back the way-out
+  pass), anywhere else routes from the click to the first hidden anchor
+  (`routeBetween`, awaited) and, when that is not a trail route, draws a
+  straight line to where the first leg is nearest (`startJoin`; at the old
+  start the line grows backwards). Live preview on mousemove, Esc cancels,
+  the click is taken in the capture phase so no other map click runs. Stops
+  re-attach within 120 m or go off route; stop leg indices shift with the
+  legs added or removed at the front; a linked way back is regenerated, so
+  the finish moves too. `prependLegs` (draw on before the start) exists in
+  the model but has no UI.
+- **Out / Back labels** count separate visits (`stopPasses` = `visitsNear`
+  within 30 m: more than 1 km apart along the line), not every switchback
+  within 30 m (that gave "Pass 1-4" / "Pass 6" on Walter's Wiggles).
 - **Elevation** is one profile on the route (feet, evenly spaced);
   `displayTrip` slices it per day at the same density. Source, in order:
   the 3DEP sidecar (25 m samples, `elevation_gain_ft` / `_loss_ft` as
