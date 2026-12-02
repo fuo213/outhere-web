@@ -11,10 +11,10 @@
  */
 
 import { map } from "./app.js"; // circular with app.js; only used at runtime
-import { getActiveRegion, getCatalogRegions } from "./region-picker.js";
+import { findRegionById, getActiveRegion, getCatalogRegions, switchRegion } from "./region-picker.js";
 import {
   describeEntry, describeText, highlightRanges, indexesForRegion, loadPlaceIndex,
-  mergeEntries, parseDevPlaces, search, zoomFor,
+  mergeEntries, otherRegionIndexes, parseDevPlaces, search, zoomFor,
 } from "./place-search.js";
 
 const DEV_PLACES = parseDevPlaces(location.search, location.href, location.hostname);
@@ -32,6 +32,9 @@ let entries = null;         // merged decoded records, null until loaded
 let loadState = "idle";     // idle | loading | ready | failed
 let loadToken = 0;
 let results = [];
+let resultsOther = false;   // results come from other regions (the active one had no match)
+let others = null;          // decoded records of the catalog's other regions, null until loaded
+let othersState = "idle";   // idle | loading | ready | failed
 let activeIdx = -1;
 let pin = null;             // maplibregl.Marker for the last chosen place
 const cache = new Map();    // index version/url -> decoded records (in memory only)
@@ -51,6 +54,8 @@ function refreshSources() {
   entries = null;
   loadState = "idle";
   loadToken++;
+  others = null;
+  othersState = "idle";
   results = [];
   closePanel();
   if (!next.length) {
@@ -94,6 +99,33 @@ async function ensureLoaded() {
   render();
 }
 
+/**
+ * The active region had no match: load the other regions' indexes (about
+ * 10 KB gzipped each, cached per version) so the box can say where the place
+ * is. Only ever started by a search with no result, never on focus.
+ */
+async function ensureOthersLoaded() {
+  if (othersState !== "idle") return;
+  const list = otherRegionIndexes(sources, getCatalogRegions(), DEV_PLACES);
+  if (!list.length) { othersState = "failed"; return; }
+  othersState = "loading";
+  const token = loadToken;
+  const lists = await Promise.all(list.map(async (s) => {
+    const k = s.info.version || s.info.url;
+    if (!cache.has(k)) {
+      const decoded = await loadPlaceIndex(s);
+      if (!decoded) return null;
+      cache.set(k, decoded);
+    }
+    return cache.get(k);
+  }));
+  if (token !== loadToken) return; // region changed while loading
+  const ok = lists.filter(Boolean);
+  others = ok.length ? mergeEntries(ok) : null;
+  othersState = others ? "ready" : "failed";
+  render();
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
@@ -117,7 +149,7 @@ function buildOption(e, i, query) {
   li.setAttribute("role", "option");
   li.setAttribute("aria-selected", i === activeIdx ? "true" : "false");
   li.dataset.index = String(i);
-  const fallback = PARK_LIKE.has(e.kind) ? "" : e.regionName;
+  const fallback = PARK_LIKE.has(e.kind) && !resultsOther ? "" : e.regionName;
   li.setAttribute("aria-label", describeText(e, { fallbackPlace: fallback }));
 
   const name = document.createElement("span");
@@ -125,6 +157,9 @@ function buildOption(e, i, query) {
   appendHighlighted(name, e.name, query);
 
   const d = describeEntry(e, { fallbackPlace: fallback });
+  // Another region's result always names that region (the area alone, "Zion
+  // National Park", would not say which map to open).
+  if (resultsOther && e.area && e.regionName && !e.area.includes(e.regionName)) d.where = `${e.area} · ${e.regionName}`;
   const meta = document.createElement("span");
   meta.className = "place-opt-meta";
   meta.append(d.kind);
@@ -167,13 +202,27 @@ function render() {
     return;
   }
   results = search(entries, query, { limit: MAX_RESULTS });
+  resultsOther = false;
   activeIdx = results.length ? 0 : -1;
-  results.forEach((e, i) => els.list.append(buildOption(e, i, query)));
   if (!results.length) {
     const region = getActiveRegion()?.name;
-    els.empty.textContent = `No place called “${query.trim()}”${region ? ` in ${region}` : ""}. Try a trail, peak, creek or park name.`;
+    const none = `No place called “${query.trim()}”${region ? ` in ${region}` : ""}.`;
+    ensureOthersLoaded();
+    if (othersState === "loading") {
+      els.empty.textContent = `${none} Looking in other regions…`;
+    } else if (othersState === "ready") {
+      results = search(others, query, { limit: MAX_RESULTS });
+      resultsOther = results.length > 0;
+      activeIdx = results.length ? 0 : -1;
+      els.empty.textContent = results.length
+        ? `${none} Found in other regions:`
+        : `${none} Try a trail, peak, creek or park name.`;
+    } else {
+      els.empty.textContent = `${none} Try a trail, peak, creek or park name.`;
+    }
     els.empty.hidden = false;
   }
+  results.forEach((e, i) => els.list.append(buildOption(e, i, query)));
   syncActive();
 }
 
@@ -232,6 +281,12 @@ function choose(i) {
   els.clear.hidden = false;
   closePanel();
   els.input.blur();
+  if (resultsOther && e.regionId !== getActiveRegion()?.id) {
+    // Same switch as the region picker (trip home region follows), but no
+    // fly to the region's centre: we fly to the place itself.
+    const region = findRegionById(e.regionId);
+    if (region) switchRegion(region, { fly: false });
+  }
   dropPin(e);
   map.flyTo({
     center: [e.lon, e.lat],

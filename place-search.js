@@ -164,16 +164,99 @@ function tierOf(norm, query, tokens) {
   return -1;
 }
 
+/** Normalised query with a leading article dropped: "The Maze" -> "maze".
+ * (Entries named "The Narrows" already match without it, see tierOf.) */
+export function queryForMatching(rawQuery) {
+  const q = normalize(rawQuery);
+  return q.startsWith("the ") && q.length > 4 ? q.slice(4) : q;
+}
+
+/**
+ * Edit distance with adjacent transposition (optimal string alignment),
+ * giving up once every cell of a row exceeds `max`. Returns max + 1 when the
+ * distance is larger than `max`. Strings here are short normalised names.
+ */
+export function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        v = Math.min(v, prev2[j - 2] + 1);
+      }
+      cur.push(v);
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > max) return max + 1;
+    prev2 = prev;
+    prev = cur;
+  }
+  return Math.min(prev[b.length], max + 1);
+}
+
+/** Typos allowed for a query of this length (0 = no fuzzy matching). */
+function maxTypos(len) {
+  if (len < 4) return 0;
+  return len <= 7 ? 1 : 2;
+}
+
+/**
+ * Fuzzy distance of a typed query to a name: the best of the whole name and
+ * its leading slice of about the query's length (so a half-typed, misspelled
+ * name still finds it: "angles land" -> "angels landing"). A leading "the"
+ * on the name is ignored. Returns max + 1 for "too far".
+ */
+function fuzzyDistance(norm, query, max) {
+  const name = norm.startsWith("the ") ? norm.slice(4) : norm;
+  let best = editDistance(query, name, max);
+  for (const len of [query.length - 1, query.length, query.length + 1]) {
+    if (best === 0) break;
+    if (len > 0 && len < name.length) {
+      best = Math.min(best, editDistance(query, name.slice(0, len), max));
+    }
+  }
+  return best;
+}
+
+/** What a result row looks like: two entries with the same key are the same row. */
+function rowKey(e) {
+  return [e.norm, e.kind, e.area || e.regionName || "", e.ele_m ?? "", e.km ?? ""].join("|");
+}
+
+/**
+ * Collapse results that would render as identical rows (same name, kind,
+ * numbers and place line), keeping the first, best ranked. A safety net for
+ * indexes built before the pipeline deduped same-named entries ("White Rim"
+ * x5); a no-op on clean data.
+ */
+export function collapseDuplicates(list) {
+  const seen = new Set();
+  return list.filter((e) => {
+    const k = rowKey(e);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 /**
  * Search records. Ranking: exact > prefix > word-start > substring; within the first two
  * park-like kinds come first, within the last two the shorter name; then A-Z.
+ * A leading "the" in the query is ignored. When there are no good
+ * matches (nothing starts with, or has a word starting with, the query),
+ * near misses (a typo or a swapped pair of letters) follow them, closest first. Rows that would look identical are collapsed.
  * @param {Array} entries decoded records
  * @param {string} rawQuery what the user typed
- * @param {{limit?: number}} opts
+ * @param {{limit?: number, fuzzy?: boolean}} opts
  * @returns {Array} matching records (same objects), best first
  */
-export function search(entries, rawQuery, { limit = 8 } = {}) {
-  const query = normalize(rawQuery);
+export function search(entries, rawQuery, { limit = 8, fuzzy = true } = {}) {
+  const query = queryForMatching(rawQuery);
   if (!query) return [];
   const tokens = query.split(" ");
   const hits = [];
@@ -191,7 +274,25 @@ export function search(entries, rawQuery, { limit = 8 } = {}) {
     || (a.tier <= 1 ? kindOf(a) - kindOf(b) || lenOf(a) - lenOf(b) : lenOf(a) - lenOf(b) || kindOf(a) - kindOf(b))
     || a.e.norm.localeCompare(b.e.norm)
     || a.e.lat - b.e.lat);
-  return hits.slice(0, limit).map((h) => h.e);
+  let ordered = collapseDuplicates(hits.map((h) => h.e));
+
+  const max = maxTypos(query.length);
+  if (fuzzy && max > 0 && !hits.some((h) => h.tier <= 2)) {
+    const have = new Set(ordered);
+    const near = [];
+    for (const e of entries) {
+      if (have.has(e)) continue;
+      const d = fuzzyDistance(e.norm, query, max);
+      if (d <= max) near.push({ e, d });
+    }
+    near.sort((a, b) =>
+      a.d - b.d
+      || (KIND_PRIORITY[a.e.kind] ?? 99) - (KIND_PRIORITY[b.e.kind] ?? 99)
+      || a.e.norm.length - b.e.norm.length
+      || a.e.norm.localeCompare(b.e.norm));
+    ordered = collapseDuplicates(ordered.concat(near.map((h) => h.e)));
+  }
+  return ordered.slice(0, limit);
 }
 
 /**
@@ -200,7 +301,7 @@ export function search(entries, rawQuery, { limit = 8 } = {}) {
  * a word start (falling back to a substring).
  */
 export function highlightRanges(name, rawQuery) {
-  const query = normalize(rawQuery);
+  const query = queryForMatching(rawQuery);
   if (!query) return [];
   const { norm, map } = normalizeWithMap(name);
   const toRange = (s, len) => {
@@ -311,6 +412,22 @@ export function indexesForRegion(active, regions, dev = new Map()) {
   return (regions || [])
     .filter((r) => r.type === "area" && r.state === active.state && r.available !== false)
     .flatMap(pick);
+}
+
+/**
+ * Every other area region that has a place index (not one of `sources`).
+ * Used when the active region has no match: the place may be in a region the
+ * hiker is not looking at. Same shape as `indexesForRegion`.
+ */
+export function otherRegionIndexes(sources, regions, dev = new Map()) {
+  const have = new Set((sources || []).map((s) => s.regionId));
+  return (regions || [])
+    .filter((r) => r.type === "area" && r.available !== false && !have.has(r.id))
+    .flatMap((r) => {
+      const info = dev.get(r.id) || r.place_index;
+      return info && typeof info.url === "string"
+        ? [{ regionId: r.id, regionName: r.name || r.id, info }] : [];
+    });
 }
 
 /** Fetch + decode one index. Returns null on any failure (search degrades quietly). */

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
   normalize, normalizeWithMap, decodeIndex, mergeEntries, search, highlightRanges,
   describeEntry, describeText, zoomFor, indexesForRegion, parseDevPlaces, loadPlaceIndex,
+  editDistance, collapseDuplicates, queryForMatching, otherRegionIndexes,
 } from "../../place-search.js";
 
 let n = 0;
@@ -192,6 +193,122 @@ await atest("loadPlaceIndex degrades to null on 404, bad JSON, network error", a
   const good = await loadPlaceIndex(entry, async () => ({ ok: true, json: async () => doc }));
   assert.equal(good.length, E.length);
   assert.equal(good[0].regionName, "R");
+});
+
+
+// --- duplicates, leading "the", typos, other regions -------------------------
+
+const dupDoc = {
+  format: "booot-place-index", v: 1, scale: 100000, kinds: ["landform", "locality", "peak", "trail"],
+  areas: ["Island In The Sky District"],
+  entries: [
+    ["White Rim", 0, -10990000, 3820000, 0],
+    ["White Rim", 1, -10980000, 3830000, 0],
+    ["White Rim", 1, -10970000, 3840000, 0],
+    ["White Rim", 1, -10960000, 3850000, 0],
+    ["White Rim", 1, -10960000, 3850000, -1],
+    ["The Maze", 1, -11005000, 3817000, -1],
+    ["Maze District", 1, -11006000, 3818000, -1],
+    ["Angels Landing", 2, -11295000, 3727000, 0, "ele=1765"],
+    ["Angels Landing", 3, -11295000, 3727000, 0, "km=3.0"],
+    ["Chesler Park Trail", 3, -10990000, 3820000, 0, "km=7.4"],
+  ],
+};
+const D = decodeIndex(dupDoc, { regionId: "island", regionName: "Island in the Sky" });
+
+test("identical rows (same name, kind, place line) collapse to the best one", () => {
+  const r = search(D, "white rim");
+  // 4 rows in the district (landform + 3 identical localities) -> landform and one locality;
+  // the one with no area shows the region name instead, a different row
+  assert.deepEqual(r.map((e) => `${e.kind}|${e.area}`), ["landform|Island In The Sky District", "locality|Island In The Sky District", "locality|"]);
+  assert.equal(collapseDuplicates(r).length, r.length, "idempotent");
+});
+
+test("rows that differ in their numbers are not collapsed", () => {
+  const r = search(D, "angels landing");
+  assert.equal(r.length, 2);
+});
+
+test("limit counts distinct rows, not raw matches", () => {
+  const r = search(D, "white rim", { limit: 2 });
+  assert.equal(r.length, 2);
+  assert.notEqual(r[0].kind + r[0].area, r[1].kind + r[1].area);
+});
+
+test("a leading 'the' in the query is ignored", () => {
+  assert.equal(queryForMatching("The Maze"), "maze");
+  assert.equal(queryForMatching("the"), "the");
+  assert.equal(queryForMatching("  THE   narrows "), "narrows");
+  const names = search(D, "The Maze").map((e) => e.name);
+  assert.deepEqual(names.slice(0, 2), ["The Maze", "Maze District"]);
+  // 'the narrows' still finds the entry that has the article
+  assert.equal(search(E, "the narrows")[0].name, "The Narrows");
+  assert.equal(search(E, "narrows")[0].name, "The Narrows");
+  // The Maze absent from the index: 'the maze' still finds Maze District
+  const noMaze = D.filter((e) => e.name !== "The Maze");
+  assert.equal(search(noMaze, "the maze")[0].name, "Maze District");
+});
+
+test("highlight ignores the leading 'the' of the query", () => {
+  assert.deepEqual(highlightRanges("Maze District", "the maze"), [[0, 4]]);
+});
+
+test("editDistance: substitutions, insertions, transpositions, bound", () => {
+  assert.equal(editDistance("angels", "angels", 2), 0);
+  assert.equal(editDistance("angles", "angels", 2), 1, "a swap is one edit");
+  assert.equal(editDistance("narows", "narrows", 2), 1);
+  assert.equal(editDistance("kolob", "kolab", 2), 1);
+  assert.equal(editDistance("abcdef", "uvwxyz", 2), 3, "bounded: max + 1");
+  assert.equal(editDistance("a", "abcdef", 2), 3);
+});
+
+test("typo fallback: 'Angles Landing' finds Angels Landing", () => {
+  const r = search(E, "Angles Landing");
+  assert.equal(r[0].name, "Angels Landing");
+});
+
+test("typo fallback: single word, half-typed and missing letter", () => {
+  assert.equal(search(E, "angles")[0].name, "Angels Landing");
+  assert.equal(search(E, "angles land")[0].name, "Angels Landing");
+  assert.equal(search(E, "narows")[0].name, "The Narrows");
+  assert.equal(search(E, "sprindale")[0].name, "Springdale");
+});
+
+test("typo fallback stays out of the way: no fuzzy when there are good matches, short queries or far strings", () => {
+  // 'canyon' has word-start matches; the accented near-miss must not join
+  assert.deepEqual(names(search(E, "canyon")), ["Hidden Canyon", "Zion Canyon Scenic Drive"]);
+  assert.deepEqual(search(E, "zzz"), []);
+  assert.equal(search(E, "xion")[0].name, "Zion National Park", "one letter off a 4-letter name still finds it");
+  assert.deepEqual(search(E, "xyon"), [], "two letters off a 4-letter name does not");
+  assert.deepEqual(search(E, "angles landing xyz"), []);
+  assert.deepEqual(search(E, "ang", { fuzzy: true }).map((e) => e.name), ["Angels Landing"]);
+  assert.deepEqual(search(E, "angles", { fuzzy: false }), []);
+});
+
+test("typo fallback is fast on a state-sized index", () => {
+  const big = [];
+  for (let i = 0; i < 6000; i++) {
+    const name = `Place ${i.toString(36)} Creek Overlook`;
+    big.push({ name, norm: normalize(name), kind: "locality", lon: 0, lat: 0, area: "", regionName: "r" });
+  }
+  big.push(E.find((e) => e.name === "Angels Landing"));
+  const t = performance.now();
+  for (let i = 0; i < 20; i++) search(big, "Angles Landing");
+  assert.ok((performance.now() - t) / 20 < 25, "fuzzy search under 25 ms on 6000 names");
+  assert.equal(search(big, "Angles Landing")[0].name, "Angels Landing");
+});
+
+test("otherRegionIndexes lists indexed area regions not already searched", () => {
+  const regions = [
+    { id: "zion", type: "area", state: "utah", name: "Zion", place_index: { url: "https://x/zion.json" } },
+    { id: "maze", type: "area", state: "utah", name: "Maze", place_index: { url: "https://x/maze.json" } },
+    { id: "arches", type: "area", state: "utah", name: "Arches", available: false, place_index: { url: "https://x/a.json" } },
+    { id: "bryce", type: "area", state: "utah", name: "Bryce" },
+    { id: "utah-full", type: "state", state: "utah", name: "Utah", place_index: null },
+  ];
+  const mine = indexesForRegion(regions[0], regions);
+  assert.deepEqual(otherRegionIndexes(mine, regions).map((s) => s.regionId), ["maze"]);
+  assert.deepEqual(otherRegionIndexes([], regions).map((s) => s.regionId), ["zion", "maze"]);
 });
 
 if (process.env.PLACE_INDEX && existsSync(process.env.PLACE_INDEX)) {

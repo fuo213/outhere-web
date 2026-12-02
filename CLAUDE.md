@@ -50,7 +50,7 @@ not, so tiles fail to load there). No install or build; edit and reload.
 | `gpx-match.js` / `route-names.js` | Pure. `matchTrack(graph, coords)` map-matches a recording to the routing graph (resample ~17 m, nearest way within 25 m, sticky to the previous way, junction/GPS-gap noise merged) and returns name runs + OSM way ids + a loop flag. `route-names.js` holds the auto-name rules (`deriveNameFromRuns`, `deriveImportedName` with loop names, `isGenericRouteName`), shared by planning.js and GPX import. Test: `FLATBUSH_DIR=<dir with node_modules/flatbush> [ZION_GRAPH=<graph json>] node design/tools/test-gpx-match.mjs` |
 | `routing.js` | Trail routing: loads the region's `booot-trail-graph`, flatbush snapping (meters), A* |
 | `elevation-dem.js` | Pure: elevation for routed legs from our own USGS 3DEP data. Loads the graph's `booot-trail-elev` sidecar (`routing_graph.elevation` in the catalog) and `profileForRoute(route, graph, { fill })` returns `{ profile_ft, gain_ft, loss_ft, spacing_m, source }` or null |
-| `place-search.js` | Pure: place search over the region's `booot-place-index` v1 (`decodeIndex`, `search` with exact > prefix > word-start > substring ranking, case/diacritic-insensitive, `highlightRanges`, `describeEntry`, `indexesForRegion`). Test: `node design/tools/test-place-search.mjs` (`PLACE_INDEX=<file>` adds a real-data test) |
+| `place-search.js` | Pure: place search over the region's `booot-place-index` v1 (`decodeIndex`, `search` with exact > prefix > word-start > substring ranking, case/diacritic-insensitive, `highlightRanges`, `describeEntry`, `indexesForRegion`; leading "the" in the query is ignored, identical result rows collapse, an edit-distance typo fallback runs only when nothing matches, `otherRegionIndexes` feeds the "found in other regions" rows when the active region has no match). Test: `node design/tools/test-place-search.mjs` (`PLACE_INDEX=<file>` adds a real-data test) |
 | `place-search-ui.js` | The search box (`#placeSearch`, top centre; own row on phones): combobox with keyboard nav (`/` focuses, arrows, Enter, Esc), lazy index load on first focus, fly-to plus a pin with the name. Hidden unless the active region has `place_index` in the catalog; a full-state region searches all of that state's indexed regions together |
 | `layer-styles.js` | `LayerStyleManager`: per-layer color / width / dash / opacity overrides via `setPaintProperty`, persisted to `outhere_layer_styles` |
 | `styles.css` | App feature styles on the design tokens (loaded after `design/tokens.css`, `motion.css`, `components.css`) |
@@ -93,7 +93,11 @@ free (see product principles in `../CLAUDE.md`); pin exact versions.
   pipeline style (`outhere/tile_generator.py` `create_style_spec()`, published
   as `tiles.booot.org/{state}/metadata/style.json`). The app does not fetch
   `style.json`. This is known drift: change the pipeline style first, then
-  mirror it here. Source-layer names (`trails`, `pois`, `water`, `roads`,
+  mirror it here. (2026-12-01: the area-label layers were fixed that way:
+  `create_style_spec()` in outhere PR "place index quality" first, then the
+  same layer order/halo/opacity here. They sit above `trails` and `pois`,
+  below `poi-labels`. The map style uses literal hex colours like the pipeline;
+  CSS token names only matter for layers added at runtime.) Source-layer names (`trails`, `pois`, `water`, `roads`,
   `protected_areas`, `contours`) and properties come from the pipeline.
 - **`map.setStyle()` wipes runtime sources/layers** (trip rendering, drawing
   and snap previews). Anything added outside `buildStyle()` must be re-added
