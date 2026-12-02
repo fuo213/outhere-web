@@ -633,6 +633,15 @@ export function initRouteEdit() {
   if (inited) return;
   inited = true;
   map.on("click", onLineClick);
+  // Shift + press is MapLibre's box zoom, which swallows the click: a
+  // shift-click that did not move is ours (extend the selection).
+  let shiftDown = null;
+  map.on("mousedown", (e) => { shiftDown = e.originalEvent.shiftKey && e.originalEvent.button === 0 ? e.point : null; });
+  map.on("mouseup", (e) => {
+    const p = shiftDown;
+    shiftDown = null;
+    if (p && e.originalEvent.shiftKey && Math.hypot(e.point.x - p.x, e.point.y - p.y) < 4) onLineClick(e);
+  });
   map.on("styledata", () => { if (selection && !map.getSource(SEL_SRC)) paintSelection(); });
   map.on("idle", paintRedrawPoints);
   for (const id of [RP_DOT, RP_LABEL]) {
