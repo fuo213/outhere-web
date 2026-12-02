@@ -125,4 +125,72 @@ await test("fetchNearbyNotes: hung request becomes offline, caller cancel stays 
   assert.ok(R.ERROR_COPY.untouched);
 });
 
+await test("Send stays disabled until a choice is made; only 'walked' enables it", () => {
+  assert.equal(R.sendBlock({ choice: null, sentCount: 0 }), "choice");
+  assert.equal(R.sendBlock({}), "choice");
+  assert.equal(R.sendBlock({ choice: R.CHOICE_MAP_ONLY, sentCount: 0 }), "choice");
+  assert.equal(R.sendBlock({ choice: R.CHOICE_WALKED, sentCount: 0 }), null);
+});
+
+await test("walked line: dated or not, replaced not duplicated, template checks still work", () => {
+  assert.equal(R.walkedLine(), "I was here and saw this on the ground.");
+  assert.equal(R.walkedLine("2026-11-20"), "I was here on 2026-11-20 and saw this on the ground.");
+  assert.equal(R.walkedLine("<script>"), "I was here and saw this on the ground."); // only ISO dates
+  const base = R.problemNoteText({ kind: "name", nearby: null });
+  const a = R.withWalkedLine(base, "");
+  const b = R.withWalkedLine(a, "2026-11-20");
+  assert.ok(b.startsWith("I was here on 2026-11-20"));
+  assert.equal(b.split("I was here").length, 2);
+  assert.equal(R.stripWalkedLine(b), base);
+  assert.ok(R.isUntouched(b, "name", null));
+  assert.ok(!R.hasUserContent(R.withWalkedLine(R.SIGNATURE, "")));
+});
+
+await test("submitReport: 'only on the map' (or no choice) never calls fetch", async () => {
+  let calls = 0;
+  const f = async () => { calls++; return res(200, { properties: { id: 1 } }); };
+  const cap = new R.SessionCap(null);
+  for (const choice of [R.CHOICE_MAP_ONLY, null, undefined, "x"]) {
+    await assert.rejects(R.submitReport(f, R.SANDBOX_API, { lat: 1, lon: 2, text: "a" }, { choice, cap }), { kind: "not_walked" });
+  }
+  assert.equal(calls, 0);
+  assert.equal(cap.count(), 0);
+});
+
+await test("submitReport: walked sends with the first-hand line (and date), counts toward the cap", async () => {
+  let body;
+  const f = async (u, i) => { body = JSON.parse(i.body); return res(200, { properties: { id: 9 } }); };
+  const cap = new R.SessionCap(null);
+  const out = await R.submitReport(f, R.SANDBOX_API, { lat: 1, lon: 2, text: "Trail ends here.\n\n" + R.SIGNATURE }, { choice: R.CHOICE_WALKED, date: "2026-11-20", cap });
+  assert.equal(out.id, 9);
+  assert.ok(body.text.startsWith("I was here on 2026-11-20 and saw this on the ground."));
+  assert.ok(body.text.includes("Trail ends here."));
+  assert.equal(cap.count(), 1);
+  // a failed send does not use up the cap
+  await assert.rejects(R.submitReport(async () => res(500, {}), R.SANDBOX_API, { lat: 1, lon: 2, text: "a" }, { choice: R.CHOICE_WALKED, cap }), { kind: "api" });
+  assert.equal(cap.count(), 1);
+});
+
+await test("session cap: 3 notes, then no request, and Send is blocked as 'capped'", async () => {
+  assert.equal(R.MAX_NOTES_PER_SESSION, 3);
+  let calls = 0;
+  const f = async () => { calls++; return res(200, { properties: { id: calls } }); };
+  const mem = new Map();
+  const st = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const cap = new R.SessionCap(st);
+  const send = () => R.submitReport(f, R.SANDBOX_API, { lat: 1, lon: 2, text: "a" }, { choice: R.CHOICE_WALKED, cap });
+  await send(); await send();
+  assert.equal(cap.reached, false);
+  await send();
+  assert.equal(cap.reached, true);
+  assert.equal(R.sendBlock({ choice: R.CHOICE_WALKED, sentCount: cap.count() }), "capped");
+  await assert.rejects(send(), { kind: "capped" });
+  assert.equal(calls, 3);
+  assert.equal(new R.SessionCap(st).reached, true);          // survives a reload (same session storage)
+  const blocked = new R.SessionCap({ getItem() { throw new Error("no"); }, setItem() { throw new Error("no"); } });
+  blocked.record(); blocked.record(); blocked.record();       // blocked storage: counted in memory
+  assert.equal(blocked.reached, true);
+  assert.ok(R.ERROR_COPY.capped && R.ERROR_COPY.not_walked);
+});
+
 console.log(`${n} tests passed`);

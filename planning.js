@@ -827,7 +827,7 @@ export function showGapCard({ gap, reason, length_m, gap_m, ways = [] }) {
       <div class="gap-card__actions">
         ${done
           ? `<p class="gap-card__reported">Reported on <span class="gap-card__num">${escapeHTML(formatReportDate(done.date))}</span> \u00b7 <a class="gap-card__link" href="${escapeAttr(done.url)}" target="_blank" rel="noopener">View note</a></p>`
-          : `<button type="button" class="btn btn--primary btn--sm" data-gap-report>Report this gap</button>`}
+          : `<button type="button" class="gap-card__link gap-card__link--quiet" data-gap-report>I’ve been here and it’s wrong</button>`}
         <a class="gap-card__link" href="${escapeAttr(editUrl)}" target="_blank" rel="noopener">Open in the OSM editor</a>
       </div>`;
   }
@@ -835,6 +835,7 @@ export function showGapCard({ gap, reason, length_m, gap_m, ways = [] }) {
     <div class="gap-card" role="note">
       <p class="gap-card__text">${escapeHTML(GAP_COPY[reason] || GAP_COPY.no_path)}</p>
       <p class="gap-card__meta">Drawn straight for <span class="gap-card__num">${escapeHTML(formatMiles(length_m || 0))}</span></p>
+      ${reason === "no_path" ? `<p class="gap-card__meta">The map can’t tell a missing link from a cliff, river or closure. Check this stretch before you rely on it.</p>` : ""}
       ${actions}
     </div>`;
   gapPopup = new maplibregl.Popup({ className: "gap-popup", closeButton: true, closeOnClick: true, maxWidth: "260px", offset: 10 })

@@ -1153,6 +1153,15 @@ body.panel-open .drawing-hint {
   text-underline-offset: 2px;
 }
 
+.gap-card__link--quiet {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: var(--weight-semi);
+  cursor: pointer;
+  text-align: left;
+}
 .gap-card__link:hover { color: var(--accent-hover); }
 .gap-card__link:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
 
@@ -2665,6 +2674,13 @@ body.panel-open .route-instructions {
   font-size: var(--text-md);
 }
 .report-kind { width: 100%; }
+.report-walked { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-2); min-width: 0; }
+.report-choice { display: flex; align-items: flex-start; gap: var(--space-2); color: var(--text); font-size: var(--text-base); line-height: var(--leading-normal); cursor: pointer; }
+.report-choice input { margin-top: 0.3em; accent-color: var(--accent); }
+.report-choice input:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.report-panel { display: grid; gap: var(--space-4); }
+.report-panel[hidden], .report-sub[hidden], #reportSend[hidden] { display: none; }
+.report-date { width: auto; max-width: 100%; }
 
 .report-notes { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
 .report-note { padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-raised); }

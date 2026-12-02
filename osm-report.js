@@ -139,12 +139,81 @@ export function problemNoteText({ kind = "other", nearby = null } = {}) {
 
 /** Swap just the lead line when the user changes the problem kind and has not edited the body. */
 export function isUntouched(text, kind, nearby) {
-  return text === problemNoteText({ kind, nearby });
+  return stripWalkedLine(text) === problemNoteText({ kind, nearby });
 }
 
 /** True when the note text still has content besides the signature and our template lead lines. */
 export function hasUserContent(text) {
-  return String(text || "").replace(SIGNATURE, "").trim().length > 0;
+  return stripWalkedLine(text).replace(SIGNATURE, "").trim().length > 0;
+}
+
+
+// ---------------------------------------------------------------------------
+// "Did you walk this?" and the per-session cap
+// ---------------------------------------------------------------------------
+// Mappers can only act on what someone saw on the ground, and OSM asks that
+// notes are not mass-generated. So a note is only ever sent by someone who was
+// there (WALKED), and only a few per browser session.
+
+export const CHOICE_WALKED = "walked";
+export const CHOICE_MAP_ONLY = "map-only";
+export const MAX_NOTES_PER_SESSION = 3;
+
+const WALKED_LINE_RE = /^I was here[^\n]*\n\n?/;
+
+/** "I was here on 2026-11-20 and saw this on the ground." (date optional, ISO yyyy-mm-dd). */
+export function walkedLine(date = "") {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? ` on ${date}` : "";
+  return `I was here${d} and saw this on the ground.`;
+}
+
+export function stripWalkedLine(text) {
+  return String(text || "").replace(WALKED_LINE_RE, "");
+}
+
+/** Put (or replace) the first-hand line at the top of the note text. */
+export function withWalkedLine(text, date = "") {
+  return `${walkedLine(date)}\n\n${stripWalkedLine(text)}`;
+}
+
+/** Why Send is off, or null when it may go. */
+export function sendBlock({ choice, sentCount = 0 } = {}) {
+  if (sentCount >= MAX_NOTES_PER_SESSION) return "capped";
+  if (choice !== CHOICE_WALKED) return "choice";
+  return null;
+}
+
+/** Notes sent in this browser session (sessionStorage, injectable; in memory when blocked). */
+export class SessionCap {
+  constructor(storage, key = "outhere_osm_session_notes") {
+    this.storage = storage;
+    this.key = key;
+    this.mem = 0;
+  }
+  count() {
+    try {
+      const n = Number(this.storage?.getItem(this.key));
+      return Math.max(Number.isFinite(n) ? n : 0, this.mem);
+    } catch { return this.mem; }
+  }
+  record() {
+    this.mem = this.count() + 1;
+    try { this.storage?.setItem(this.key, String(this.mem)); } catch { /* blocked: memory only */ }
+  }
+  get reached() { return this.count() >= MAX_NOTES_PER_SESSION; }
+}
+
+/**
+ * The only path that sends a note from the UI. Refuses unless the reporter
+ * walked it and the session cap allows; "map only" never reaches the network.
+ * @throws NoteError kind "not_walked" | "capped" | (createNote's kinds)
+ */
+export async function submitReport(fetchFn, apiBase, { lat, lon, text }, { choice, date = "", cap } = {}) {
+  if (choice !== CHOICE_WALKED) throw new NoteError("not_walked", "reporter did not walk it");
+  if (cap?.reached) throw new NoteError("capped", "session cap reached");
+  const note = await createNote(fetchFn, apiBase, { lat, lon, text: withWalkedLine(text, date) });
+  cap?.record();
+  return note;
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +290,8 @@ export const ERROR_COPY = {
   offline: "You appear to be offline, or OpenStreetMap can’t be reached. Your text is kept; try again when you’re back online.",
   rate_limited: "OpenStreetMap is asking for a pause (too many requests). Your text is kept; try again in a few minutes.",
   blocked: "OpenStreetMap won’t take anonymous notes in this area. Your text is kept; you can open the editor or add the note on openstreetmap.org instead.",
+  capped: "You’ve sent 3 notes this session, which is the limit. It keeps notes few and useful for the mappers who read them. You can fix it yourself in the editor, or report it another day.",
+  not_walked: "Mappers can only act on what someone saw on the ground, so a note isn’t sent from the map alone.",
   untouched: "Add a few words about what you saw before sending, so a mapper has something to go on.",
   invalid: "OpenStreetMap rejected the note. Check that it has some text, then try again.",
   api: "OpenStreetMap had a problem saving the note. Your text is kept; try again in a moment.",

@@ -11,12 +11,19 @@ import {
   gapNoteText, problemNoteText, isUntouched, hasUserContent,
   fetchNearbyNotes, createNote, osmEditUrl, noteWebUrl,
   ReportedSpots, formatReportDate,
+  CHOICE_WALKED, CHOICE_MAP_ONLY, SessionCap, sendBlock, submitReport, withWalkedLine, MAX_NOTES_PER_SESSION,
 } from "./osm-report.js";
 
 const store = (() => {
   let s = null;
   try { s = window.localStorage; } catch { /* blocked */ }
   return new ReportedSpots(s);
+})();
+
+const cap = (() => {
+  let s = null;
+  try { s = window.sessionStorage; } catch { /* blocked */ }
+  return new SessionCap(s);
 })();
 
 /** The report already made for a spot, or null (card shows "Reported on ..."). */
@@ -81,7 +88,7 @@ export function openReportDialog(spot) {
   const body = el("div", { class: "report-body" });
   const modal = el("div", { class: "report-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "reportTitle" },
     el("button", { class: "modal-close-btn report-close", type: "button", "aria-label": "Close", onclick: close, text: "✕" }),
-    el("h2", { class: "report-title", id: "reportTitle", text: isGap ? "Report this gap to OpenStreetMap" : "Report a map problem" }),
+    el("h2", { class: "report-title", id: "reportTitle", text: isGap ? "Tell mappers about this gap" : "Report a map problem" }),
     body);
   overlay = el("div", { class: "report-overlay" }, modal);
   overlay.addEventListener("mousedown", (e) => { if (e.target === overlay) close(); });
@@ -138,13 +145,17 @@ function renderForm(body, spot, { checkFailed = false } = {}) {
   const { kind, lat, lon } = spot;
   const isGap = kind === "gap";
   let probKind = "name";
+  let choice = null;
+  let date = "";
   const initial = () => (isGap ? gapNoteText(spot.gap || {}) : problemNoteText({ kind: probKind, nearby: spot.nearby }));
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
   const ta = el("textarea", { class: "report-text input", id: "reportText", rows: "12", "aria-describedby": "reportPublic" });
   ta.value = initial();
   const status = el("p", { class: "report-error", role: "alert", hidden: true });
-  const sendBtn = el("button", { class: "btn btn--primary", type: "button", id: "reportSend", text: "Send note to OpenStreetMap" });
+  const sendBtn = el("button", { class: "btn btn--primary", type: "button", id: "reportSend", text: "Send note to OpenStreetMap", disabled: true });
   const cancelBtn = el("button", { class: "btn btn--ghost", type: "button", onclick: close, text: "Cancel" });
+  const capNote = el("p", { class: "report-sub", id: "reportCap", hidden: true, text: ERROR_COPY.capped });
 
   let kindField = null;
   if (!isGap) {
@@ -153,47 +164,93 @@ function renderForm(body, spot, { checkFailed = false } = {}) {
     sel.addEventListener("change", () => {
       const untouched = isUntouched(ta.value, probKind, spot.nearby);
       probKind = sel.value;
-      if (untouched) ta.value = initial();
+      if (untouched) ta.value = choice === CHOICE_WALKED ? withWalkedLine(initial(), date) : initial();
     });
     kindField = el("div", { class: "field" }, el("label", { class: "field-label", for: "reportKind", text: "What's wrong?" }), sel);
   }
 
-  const editLink = extLink(osmEditUrl({ lat, lon, wayId: isGap ? spot.gap?.ways?.[0]?.osmId : spot.nearby?.osmId }), "Open in the OSM editor instead", "report-link");
+  const editHref = osmEditUrl({ lat, lon, wayId: isGap ? spot.gap?.ways?.[0]?.osmId : spot.nearby?.osmId });
+  const editLink = extLink(editHref, "Open in the OSM editor instead", "report-link");
+
+  // "Did you walk this?" -- required before anything can be sent.
+  const radio = (value, label) => el("label", { class: "report-choice" },
+    el("input", { type: "radio", name: "reportWalked", value, onchange: () => pick(value) }),
+    el("span", { text: label }));
+  const walkedGroup = el("fieldset", { class: "field report-walked" },
+    el("legend", { class: "field-label", text: "Did you walk this?" }),
+    radio(CHOICE_WALKED, "I walked it and saw this on the ground"),
+    radio(CHOICE_MAP_ONLY, "I only noticed it on the map"));
+
+  const dateInput = el("input", { class: "input report-date", type: "date", id: "reportDate", max: today });
+  dateInput.addEventListener("input", () => { date = dateInput.value; ta.value = withWalkedLine(ta.value, date); });
+  const walkedPanel = el("div", { class: "report-panel", id: "reportWalkedPanel", hidden: true },
+    el("div", { class: "field" }, el("label", { class: "field-label", for: "reportDate", text: "When were you there? (optional)" }), dateInput),
+    el("div", { class: "field" }, el("label", { class: "field-label", for: "reportText", text: "Note text" }), ta),
+    el("p", { class: "report-public", id: "reportPublic" },
+      "Public on OpenStreetMap: anyone can read it and it stays there. It isn’t linked to a Booot account, but it isn’t private either, so leave out your name, contact details and where you’re staying."));
+
+  const mapOnlyPanel = el("div", { class: "report-panel", id: "reportMapOnlyPanel", hidden: true },
+    el("p", { class: "report-sub", text: "Thanks for checking. Mappers can only act on what someone has seen on the ground, and a gap on the map is often real (a cliff, a river, a closure), so we won’t send a note from the map alone." }),
+    el("p", { class: "report-sub", text: "If you edit OpenStreetMap yourself, you can look at it in the editor. If you walk it later, come back and report what you find." }));
+
+  function refresh() {
+    const block = sendBlock({ choice, sentCount: cap.count() });
+    sendBtn.disabled = block !== null;
+    const mapOnly = choice === CHOICE_MAP_ONLY;
+    walkedPanel.hidden = choice !== CHOICE_WALKED;
+    mapOnlyPanel.hidden = !mapOnly;
+    sendBtn.hidden = mapOnly;
+    capNote.hidden = block !== "capped";
+    editLink.textContent = mapOnly ? "Open in the OSM editor" : "Open in the OSM editor instead";
+    editLink.classList.toggle("btn", mapOnly);
+    editLink.classList.toggle("btn--primary", mapOnly);
+    editLink.classList.toggle("report-link", !mapOnly);
+    cancelBtn.textContent = mapOnly ? "Close" : "Cancel";
+  }
+  function pick(value) {
+    choice = value;
+    if (choice === CHOICE_WALKED) {
+      ta.value = withWalkedLine(ta.value, date);
+      ta.focus({ preventScroll: true });
+    }
+    status.hidden = true;
+    refresh();
+  }
 
   sendBtn.addEventListener("click", async () => {
     const text = ta.value;
+    if (sendBlock({ choice, sentCount: cap.count() })) { refresh(); return; }
     if (!hasUserContent(text)) { showError(ERROR_COPY.invalid); return; }
     if (!isGap && isUntouched(text, probKind, spot.nearby)) { showError(ERROR_COPY.untouched); return; }
     sendBtn.disabled = true; sendBtn.textContent = "Sending…"; ta.readOnly = true;
     status.hidden = true;
     try {
-      const note = await createNote((u, i) => fetch(u, i), OSM_API_BASE, { lat, lon, text });
+      const note = await submitReport((u, i) => fetch(u, i), OSM_API_BASE, { lat, lon, text }, { choice, date, cap });
       const rep = { lat, lon, noteId: note.id, api: OSM_API_BASE, date: new Date().toISOString() };
       store.add(rep);
       document.dispatchEvent(new CustomEvent("booot:osm-reported", { detail: rep }));
       renderSent(body, note);
     } catch (err) {
       showError(ERROR_COPY[err?.kind] || ERROR_COPY.api);
-      sendBtn.disabled = false; sendBtn.textContent = "Try again"; ta.readOnly = false;
+      sendBtn.textContent = "Try again"; ta.readOnly = false;
+      refresh();
     }
   });
   function showError(msg) { status.textContent = msg; status.hidden = false; }
 
-  setBody(body, 
+  setBody(body,
     sandboxBanner(),
-    el("p", { class: "report-lead", text: isGap ? "This will tell OpenStreetMap mappers about the gap. Edit the text first if you like." : "Describe what you saw. A volunteer mapper will read it." }),
+    el("p", { class: "report-lead", text: isGap ? "A mapper can only fix this if someone has seen it on the ground." : "Describe what you saw. A volunteer mapper will read it." }),
     checkFailed ? el("p", { class: "report-sub", text: "Couldn’t check for notes already filed here, so it may be a duplicate." }) : null,
     kindField,
-    el("div", { class: "field" }, el("label", { class: "field-label", for: "reportText", text: "Note text" }), ta),
-    el("p", { class: "report-public", id: "reportPublic" },
-      "Public on OpenStreetMap: anyone can read it and it stays there. It isn’t linked to a Booot account, but it isn’t private either, so leave out your name, contact details and where you’re staying."),
+    walkedGroup,
+    walkedPanel,
+    mapOnlyPanel,
+    capNote,
     status,
     el("div", { class: "report-actions" }, sendBtn, cancelBtn, el("span", { class: "report-spacer" }), editLink),
   );
-  ta.focus({ preventScroll: true });
-  const end = isGap ? ta.value.length : ta.value.indexOf("What I saw: ") + "What I saw: ".length;
-  if (!isGap) ta.setSelectionRange(end, end);
-  ta.scrollTop = isGap ? 0 : ta.scrollTop;
+  refresh();
 }
 
 function renderSent(body, note) {
