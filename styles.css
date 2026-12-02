@@ -1334,6 +1334,57 @@ body.panel-open .route-instructions {
   color: var(--text-secondary);
 }
 
+/* Moving time chip: opens the pace choice and the note on estimates
+   (day-time-ui.js). Looks like the other chips; it is a button. */
+.meta-chip--btn {
+  border: 0;
+  cursor: pointer;
+  transition: background-color var(--dur-quick) var(--ease-out), transform var(--dur-base) var(--ease-spring);
+}
+.meta-chip--btn:hover { background: var(--border); }
+.meta-chip--btn:active { transform: scale(0.97); }
+.meta-chip--btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.meta-chip--btn[aria-expanded="true"] { background: var(--border); }
+.trip-estimate-panel {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.trip-estimate-panel[hidden] { display: none; }
+.pace-row { display: flex; align-items: center; gap: var(--space-2); }
+.pace-label { font: var(--weight-medium) var(--text-sm)/1 var(--font-ui); color: var(--text-secondary); }
+.estimate-note {
+  margin: 0;
+  max-width: 60ch;
+  font: var(--weight-regular) var(--text-sm)/var(--leading-normal) var(--font-ui);
+  color: var(--text-secondary);
+}
+
+/* Per day: moving time and sunset under the day's header (quiet), a flag
+   when the walk doesn't fit in the daylight. */
+.itin-day-time { margin-top: var(--space-1); }
+.itin-day-est,
+.itin-day-caveat {
+  margin: 0;
+  font: var(--weight-regular) var(--text-sm)/var(--leading-normal) var(--font-ui);
+  color: var(--text-secondary);
+}
+.itin-day-est .num,
+.itin-day-flag .num { font-family: var(--font-data); }
+.itin-day-est .num { color: var(--text-body); }
+.itin-day-time.is-tight .itin-day-caveat:first-of-type { color: var(--text-body); }
+.itin-day-flag {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) var(--space-3);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-tint);
+  font: var(--weight-regular) var(--text-sm)/var(--leading-normal) var(--font-ui);
+  color: var(--text-body);
+}
+
 /* ---------------------------------------------------------------------------
    Notebook panel: unified scrollable container
    --------------------------------------------------------------------------- */

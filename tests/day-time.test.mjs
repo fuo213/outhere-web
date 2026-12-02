@@ -172,3 +172,77 @@ test("format: distance and climb as estimates", () => {
   assert.equal(approxFt(1576, "−"), "~−1,580");
   assert.equal(approxFt(4), "~+0");
 });
+
+// ---------------------------------------------------------------------------
+// Whole trips
+// ---------------------------------------------------------------------------
+import { readFileSync } from "node:fs";
+import { tripEstimates } from "../day-time.js";
+import { buildPlan } from "../line-model.js";
+import { makeLine, makeTrip, point } from "./helpers.mjs";
+
+/** A 1.2 line: 4 km east (flat), then 4 km more; camp at the joint; profile flat. */
+function lineTrip({ start = "2026-12-21", segModes = ["trail", "trail"], source = "usgs-3dep", nights = 1 } = {}) {
+  const route = makeLine([[0, 0], [4, 0], [8, 0]]);
+  route.properties.segments.forEach((s, k) => { s.mode = segModes[k]; });
+  route.properties.elevation_profile = new Array(81).fill(5000);
+  route.properties.elevation_source = source;
+  const camp = point("C1", { type: "camp", nights, attach: { route_id: "R", leg: 1, offset_m: 0 } }, route.geometry.coordinates[80]);
+  return makeTrip([route, camp], { start });
+}
+
+test("trip (1.2): one time per walking day, rest days get sun only, total adds up", () => {
+  const trip = lineTrip({ nights: 2 });
+  const plan = buildPlan(trip);
+  const e = tripEstimates(trip, { plan, pace: 1 });
+  assert.equal(e.days.length, 3);
+  near(e.days[0].hours, 4 / toblerKmh(0), 0.01);
+  assert.equal(e.days[1].rest, true);
+  assert.equal(e.days[1].hours, 0);
+  assert.ok(e.days[1].daylight.sunset instanceof Date);
+  near(e.total.hours, e.days[0].hours + e.days[2].hours, 1e-9);
+  assert.equal(e.timeZone, "America/Denver");
+  assert.equal(e.days[0].climbLowConfidence, false);
+});
+
+test("trip (1.2): transport legs take no time; a mixed day off trail is low confidence", () => {
+  const trip = lineTrip({ segModes: ["trail", "transport"], source: "mixed" });
+  const e = tripEstimates(trip, { plan: buildPlan(trip), pace: 1 });
+  near(e.days[1].hours, 0, 1e-9);
+  near(e.days[1].skippedM, 4000, 10);
+  const trip2 = lineTrip({ segModes: ["trail", "manual"], source: "mixed" });
+  const e2 = tripEstimates(trip2, { plan: buildPlan(trip2), pace: 1 });
+  assert.equal(e2.days[0].climbLowConfidence, false);
+  assert.equal(e2.days[1].climbLowConfidence, true);
+  near(e2.days[1].hours, 4 / (toblerKmh(0) * OFF_PATH), 0.01);
+});
+
+test("trip: no start date, no daylight; no profile yet, no time", () => {
+  const trip = lineTrip({ start: null });
+  const e = tripEstimates(trip, { plan: buildPlan(trip) });
+  assert.equal(e.days[0].daylight, null);
+  assert.ok(e.days[0].hours > 0);
+  delete trip.features[0].properties.elevation_profile;
+  const e2 = tripEstimates(trip, { plan: buildPlan(trip) });
+  assert.equal(e2.days[0].pending, true);
+  assert.equal(e2.days[0].hi, 0);
+  assert.equal(e2.total.pending, true);
+});
+
+test("trip (1.1): the Spanish Bottom demo gets a time and a May sunset per day", () => {
+  const trip = JSON.parse(readFileSync(new URL("../design/fixtures/spanish-bottom-2026.trip.geojson", import.meta.url)));
+  const e = tripEstimates(trip, { pace: "steady" });
+  assert.equal(e.days.length, 5);
+  for (const d of e.days) {
+    assert.ok(d.hi > d.lo && d.lo > 0.5, `day time ${d.lo}`);
+    assert.equal(d.daylight.status, "ok");
+    const set = formatClock(d.daylight.sunset, e.timeZone);
+    assert.match(set, /^8:1\d pm$/);
+  }
+  assert.equal(e.timeZone, "America/Denver");
+  // The Maze in late December at a relaxed pace: the long days get tight (8.5 h of walking light).
+  trip.properties.dates.start = "2026-12-20";
+  trip.days.forEach((d, i) => { d.date = `2026-12-${20 + i}`; });
+  const w = tripEstimates(trip, { pace: "relaxed" });
+  assert.deepEqual(w.days.map((d) => d.daylight.status), ["tight", "tight", "ok", "ok", "ok"]);
+});

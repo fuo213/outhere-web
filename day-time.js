@@ -296,6 +296,92 @@ export const approxFt = (ft, sign = "+") => `~${sign}${(Math.round(ft / 10) * 10
 export const ESTIMATE_NOTE = "Map figures run short: routed miles measured about 7% under GPS tracks, and 3DEP climb about 7% low overall (some days 25%). Times are moving time at your pace from Tobler’s hiking function, breaks not included; legs with no mapped trail are timed slower.";
 
 // ---------------------------------------------------------------------------
+// A trip's days
+// ---------------------------------------------------------------------------
+
+const validProfile = (p) => Array.isArray(p) && p.length >= 2 && p.every(Number.isFinite);
+const isRouteFeature = (f) => f?.properties?.type === "route" && f.geometry?.type === "LineString" && f.geometry.coordinates?.length >= 2;
+
+function pointAlong(coords, cum, m) {
+  let i = 1;
+  while (i < cum.length - 1 && cum[i] < m) i++;
+  const span = cum[i] - cum[i - 1], t = span > 0 ? Math.max(0, Math.min(1, (m - cum[i - 1]) / span)) : 0;
+  return [coords[i - 1][0] + t * (coords[i][0] - coords[i - 1][0]), coords[i - 1][1] + t * (coords[i][1] - coords[i - 1][1])];
+}
+
+function dayResult({ date, loc, parts, rest = false }) {
+  // parts: [{ hours, walkedM, offPathM, skippedM, profiled, climb }]
+  const walked = parts.filter((p) => p.walkedM > 0);
+  const pending = walked.some((p) => !p.profiled);
+  const hours = walked.reduce((a, p) => a + p.hours, 0);
+  const [lo, hi] = timeRange(hours);
+  const out = {
+    rest, date: date || null, loc: loc || null, pending, hours: pending ? 0 : hours, lo: pending ? 0 : lo, hi: pending ? 0 : hi,
+    walkedM: walked.reduce((a, p) => a + p.walkedM, 0),
+    offPathM: walked.reduce((a, p) => a + p.offPathM, 0),
+    skippedM: parts.reduce((a, p) => a + p.skippedM, 0),
+    climbLowConfidence: walked.some((p) => p.climb === "open-meteo"),
+    daylight: null,
+  };
+  if (date && loc) out.daylight = daylightCheck({ date, lat: loc[1], lon: loc[0], highHours: out.hi });
+  return out;
+}
+
+/**
+ * Moving time and daylight for every day of a trip, in trip.days order.
+ * Line + stops trips (1.2) pass their plan (line-model.js buildPlan): days
+ * are stretches [fromM, toM] of the one line. Day-assignment trips (1.0 /
+ * 1.1) time each route in the day whole.
+ * @returns {{ days: object[], total: { hours, lo, hi, pending }, timeZone: string|null }}
+ *   day: { rest, date, loc, pending, hours, lo, hi, walkedM, offPathM,
+ *          skippedM, climbLowConfidence, daylight (daylightCheck or null) }
+ *   pending: walked, but its elevation hasn't arrived (no time yet).
+ */
+export function tripEstimates(trip, { plan = null, pace = DEFAULT_PACE } = {}) {
+  const days = [];
+  let first = null;
+  if (plan?.route && plan.ix) {
+    const rp = plan.route.properties, ix = plan.ix;
+    const legs = ix.legs.map((l) => ({ a: l.startM, b: l.endM, seg: rp.segments?.[l.k] || null }));
+    const profiled = validProfile(rp.elevation_profile);
+    first = ix.coords[0];
+    for (const d of plan.days) {
+      const loc = pointAlong(ix.coords, ix.cum, d.fromM);
+      if (d.kind !== "move") { days.push(dayResult({ date: d.date, loc, parts: [], rest: true })); continue; }
+      const mh = movingHours({ profile: profiled ? rp.elevation_profile : null, total: ix.total, legs, from: d.fromM, to: d.toM, pace });
+      const climb = climbSource({ source: rp.elevation_source, legs, from: d.fromM, to: d.toM });
+      days.push(dayResult({ date: d.date, loc, parts: [{ ...mh, profiled, climb }] }));
+    }
+  } else {
+    const byId = new Map((trip?.features || []).map((f) => [f.properties?._id, f]));
+    let lastLoc = null;
+    (trip?.days || []).forEach((day) => {
+      const routes = (day.features || []).map((id) => byId.get(id)).filter(isRouteFeature);
+      if (!first && routes.length) first = routes[0].geometry.coordinates[0];
+      const parts = routes.map((f) => {
+        const p = f.properties, { total, legs } = legIntervals(f.geometry.coordinates, p.segments);
+        const profiled = validProfile(p.elevation_profile);
+        const mh = movingHours({ profile: profiled ? p.elevation_profile : null, total, legs, pace });
+        return { ...mh, profiled, climb: climbSource({ source: p.elevation_source, legs }) };
+      });
+      const loc = routes.length ? routes[0].geometry.coordinates[0] : lastLoc;
+      if (routes.length) lastLoc = routes.at(-1).geometry.coordinates.at(-1);
+      days.push(dayResult({ date: day.date, loc, parts, rest: !routes.length }));
+    });
+    // Days before the first route take its start for their sun times.
+    if (first) for (const d of days) if (!d.loc) { d.loc = first; if (d.date) d.daylight = daylightCheck({ date: d.date, lat: first[1], lon: first[0], highHours: 0 }); }
+  }
+  const walked = days.filter((d) => d.walkedM > 0);
+  const hours = walked.reduce((a, d) => a + d.hours, 0);
+  const [lo, hi] = timeRange(hours);
+  return {
+    days,
+    total: { hours, lo, hi, pending: walked.some((d) => d.pending) },
+    timeZone: first ? usTimeZone(first[0], first[1]) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
 
 function hav(a, b) {
   const dLat = (b[1] - a[1]) * RAD, dLon = (b[0] - a[0]) * RAD;

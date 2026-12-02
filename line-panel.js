@@ -10,6 +10,7 @@ import { escapeHTML, buildDayNotes, isEditingNotes, editDayNotes, showDayOnMap, 
 import { openStopMenu, glyphForKind } from "./stops.js"; // circular; runtime only
 import { returnSameWay, offRouteLabel } from "./route-edit.js"; // circular; runtime only
 import { ruleSVG } from "./itinerary-profile.js";
+import { daySumHTML, dayTimeHTML } from "./day-time-ui.js";
 import { glyphIcon } from "./sketch.js";
 import { MI, passLabel, hav } from "./line-model.js";
 
@@ -74,10 +75,9 @@ function buildSection(d, trip, plan, mday, { last, loop }) {
   let sum = "";
   if (d.kind === "move") {
     const mi = (d.toM - d.fromM) / MI;
-    sum = `${mi.toFixed(1)} mi`;
     const gain = mday?.pieces?.reduce((a, p) => a + (p.gain || 0), 0) || 0;
     const loss = mday?.pieces?.reduce((a, p) => a + (p.loss || 0), 0) || 0;
-    if (gain || loss) sum += ` · +${Math.round(gain).toLocaleString("en-US")}<span class="loss"> −${Math.round(loss).toLocaleString("en-US")}</span> ft`;
+    sum = daySumHTML(mi, gain, loss);
   }
   const title = d.kind === "rest"
     ? `Rest day at ${endLabel(d.to)}`
@@ -88,7 +88,7 @@ function buildSection(d, trip, plan, mday, { last, loop }) {
       ${d.date ? `<span class="itin-day-date">${escapeHTML(formatDateLabel(d.date))}</span>` : ""}
       ${ruleSVG(d.i)}
       ${sum ? `<span class="itin-day-sum">${sum}</span>` : ""}
-    </header>`;
+    </header>${dayTimeHTML(d.i)}`;
 
   const list = document.createElement("div");
   list.className = "day-feature-list";
